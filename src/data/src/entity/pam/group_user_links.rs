@@ -1,5 +1,5 @@
 use crate::database::DB;
-use hiqlite::macros::{FromRow, params};
+use rauthy_common::hql::{FromRow, params};
 use rauthy_common::is_hiqlite;
 use rauthy_error::ErrorResponse;
 

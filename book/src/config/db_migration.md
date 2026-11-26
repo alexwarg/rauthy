@@ -25,3 +25,9 @@ The way it works is the following:
 > the target again with
 > the next restart of the application. Remove the config variable immediately after the migration
 > has finished.
+
+> [!NOTE]
+> Migrating from Hiqlite (`MIGRATE_DB_FROM=sqlite:...`) needs the `hiqlite` feature, which is
+> enabled by default. A build without it, e.g. for Postgres + vkv only
+> (`--no-default-features --features jemalloc,cache_be_vkv`), cannot migrate from Hiqlite. Migrate
+> with a default build first, then switch.

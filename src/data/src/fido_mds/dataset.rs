@@ -12,7 +12,7 @@ use crate::database::DB;
 use crate::fido_mds::mds_entry::MdsEntry;
 use crate::fido_mds::raw;
 use crate::rauthy_config::RauthyConfig;
-use hiqlite::{Params, params};
+use rauthy_common::hql::{Params, params};
 use rauthy_common::is_hiqlite;
 use rauthy_common::utils::{deserialize, serialize};
 use rauthy_error::ErrorResponse;

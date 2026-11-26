@@ -1,8 +1,8 @@
 use crate::database::DB;
 use crate::rauthy_config::RauthyConfig;
 use chrono::Utc;
-use hiqlite::macros::{FromRow, params, sql, sql_map};
 use rauthy_api_types::pam::PamSshAuthKeyResponse;
+use rauthy_common::hql::{FromRow, params, sql, sql_map};
 use rauthy_common::regex::RE_BASE64_NO_PAD;
 use rauthy_common::utils::base64_encode;
 use rauthy_common::{is_hiqlite, sha256};

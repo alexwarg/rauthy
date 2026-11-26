@@ -13,7 +13,6 @@ use actix_web::cookie::Cookie;
 use chrono::Utc;
 use cryptr::EncValue;
 use dashmap::DashMap;
-use hiqlite::macros::{FromRow, params, sql, sql_map};
 use itertools::Itertools;
 use rauthy_api_types::atproto::CallbackParams;
 use rauthy_api_types::auth_providers::{
@@ -27,6 +26,7 @@ use rauthy_common::constants::{
     IDX_AUTH_PROVIDER, IDX_AUTH_PROVIDER_TEMPLATE, PROVIDER_ATPROTO, PROVIDER_LINK_COOKIE,
     RAUTHY_ADMIN_GROUP_PREFIX, RAUTHY_ADMIN_ROLE,
 };
+use rauthy_common::hql::{FromRow, params, sql, sql_map};
 use rauthy_common::json_path::{ClaimNodes, JsonPath, Matcher};
 use rauthy_common::regex::{RE_GROUPS, RE_ROLES_SCOPES};
 use rauthy_common::utils::{

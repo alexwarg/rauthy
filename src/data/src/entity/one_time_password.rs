@@ -23,13 +23,13 @@ use actix_web::http::header::{
 use actix_web::{HttpRequest, HttpResponse, HttpResponseBuilder};
 use aws_lc_rs::{digest, hmac, rand};
 use chrono::Utc;
-use hiqlite::macros::{FromRow, params, sql, sql_map};
 use image::EncodableLayout;
 use rauthy_api_types::tos::ToSAwaitLoginResponse;
 use rauthy_api_types::users::{
     MfaPurpose, OtpAuthFinishRequest, OtpAuthResendRequest, OtpAuthStartRequest,
     OtpAuthStartResponse, OtpGetResponse, OtpKind, OtpLoginFinishResponse,
 };
+use rauthy_common::hql::{FromRow, params, sql, sql_map};
 use rauthy_common::is_hiqlite;
 use rauthy_common::utils::{get_rand, new_store_id};
 use rauthy_derive::FromPgRow;

@@ -7,9 +7,9 @@ use crate::migration::bootstrap::types::{ApiKey as BootstrapApiKey, ApiKeySecret
 use crate::rauthy_config::RauthyConfig;
 use chrono::Utc;
 use cryptr::{EncKeys, EncValue};
-use hiqlite::macros::params;
 use rauthy_api_types::api_keys::ApiKeyRequest;
 use rauthy_common::constants::API_KEY_LENGTH;
+use rauthy_common::hql::params;
 use rauthy_common::utils::{base64_decode, get_rand, serialize};
 use rauthy_common::{is_hiqlite, sha256};
 use rauthy_error::ErrorResponse;

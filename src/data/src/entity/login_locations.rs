@@ -8,7 +8,7 @@ use crate::ipgeo::get_location;
 use actix_web::HttpRequest;
 use actix_web::http::header::USER_AGENT;
 use chrono::Utc;
-use hiqlite::macros::{FromRow, params, sql, sql_map};
+use rauthy_common::hql::{FromRow, params, sql, sql_map};
 use rauthy_common::is_hiqlite;
 use rauthy_common::utils::real_ip_from_req;
 use rauthy_derive::FromPgRow;

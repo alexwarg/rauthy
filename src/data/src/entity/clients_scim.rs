@@ -8,8 +8,8 @@ use crate::entity::users::User;
 use crate::entity::users_values::UserValues;
 use crate::rauthy_config::RauthyConfig;
 use cryptr::EncValue;
-use hiqlite::macros::{SqlShape, params, sql, sql_map};
 use rauthy_common::constants::APPLICATION_JSON_SCIM;
+use rauthy_common::hql::{SqlShape, params, sql, sql_map};
 use rauthy_common::{http_client, is_hiqlite};
 use rauthy_error::{ErrorResponse, ErrorResponseType};
 use reqwest::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE};
@@ -41,8 +41,8 @@ impl Debug for ClientScim {
     }
 }
 
-impl From<&mut hiqlite::Row<'_>> for ClientScim {
-    fn from(row: &mut hiqlite::Row) -> Self {
+impl From<&mut rauthy_common::hql::Row<'_>> for ClientScim {
+    fn from(row: &mut rauthy_common::hql::Row) -> Self {
         let bearer_token = Self::decrypt_bearer_token(row.get("bearer_token"))
             .expect("Column clients_scim.bearer_token corrupted");
         Self {

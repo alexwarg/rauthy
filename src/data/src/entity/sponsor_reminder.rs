@@ -1,6 +1,6 @@
 use crate::database::DB;
 use crate::entity::config::ConfigEntity;
-use hiqlite::macros::{params, sql, sql_map};
+use rauthy_common::hql::{params, sql, sql_map};
 use rauthy_common::is_hiqlite;
 use rauthy_common::utils::{deserialize, serialize};
 use rauthy_error::ErrorResponse;

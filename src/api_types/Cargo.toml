@@ -5,13 +5,16 @@ edition.workspace = true
 authors.workspace = true
 license.workspace = true
 
+[features]
+hiqlite = ["dep:hiqlite", "rauthy-common/hiqlite"]
+
 [dependencies]
 rauthy-common = { path = "../common" }
 rauthy-derive = { path = "../macros" }
 rauthy-error = { path = "../error" }
 
 actix-web = { workspace = true }
-hiqlite = { workspace = true }
+hiqlite = { workspace = true, optional = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 time = { workspace = true }

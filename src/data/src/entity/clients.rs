@@ -17,8 +17,6 @@ use actix_web::http::header::{HeaderName, HeaderValue};
 use chrono::Utc;
 use cryptr::{EncKeys, EncValue, utils};
 use deadpool_postgres::GenericClient;
-use hiqlite::Params;
-use hiqlite::macros::{FromRow, params, sql, sql_map};
 use rauthy_api_types::clients::{
     ClientResponse, DynamicClientRequest, DynamicClientResponse, EphemeralClientRequest,
     NewClientRequest, ScimClientRequestResponse,
@@ -27,6 +25,7 @@ use rauthy_api_types::oidc::GrantType;
 #[cfg(debug_assertions)]
 use rauthy_common::constants::RAUTHY_VERSION;
 use rauthy_common::constants::{CACHE_TTL_APP, SECRET_LEN_CLIENTS};
+use rauthy_common::hql::{FromRow, Params, params, sql, sql_map};
 use rauthy_common::is_hiqlite;
 use rauthy_common::utils::{csv_remove, get_rand, real_ip_from_req};
 use rauthy_common::validation::validate_redirect_uri;
@@ -2645,6 +2644,7 @@ pub(crate) mod tests {
     }
     use pretty_assertions::assert_eq;
 
+    #[cfg(feature = "hiqlite")]
     /// All hiqlite migrations, in order.
     fn sqlite_full_schema() -> hiqlite::rusqlite::Connection {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../migrations/hiqlite");
@@ -2668,6 +2668,7 @@ pub(crate) mod tests {
         conn
     }
 
+    #[cfg(feature = "hiqlite")]
     /// The hiqlite transaction of `Client::delete` against the full schema: a client recreated
     /// with the same id inherits neither the user consents nor the refresh tokens of the old one,
     /// and the access tokens of the deleted refresh tokens are revoked.

@@ -3,9 +3,8 @@ use crate::database::DB;
 use crate::fido_mds::masks::{
     AttachmentHintMask, AttestationTypeMask, KeyProtectionMask, MdsCertLevel,
 };
-use hiqlite::macros::FromRow;
-use hiqlite::params;
 use rauthy_common::constants::IDX_WEBAUTHN;
+use rauthy_common::hql::{FromRow, params};
 use rauthy_common::is_hiqlite;
 use rauthy_error::ErrorResponse;
 use serde::{Deserialize, Serialize};

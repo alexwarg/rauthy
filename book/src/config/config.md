@@ -1151,6 +1151,8 @@ backup_keep_for_local = '3d'
 # You can opt-out and use Postgres instead by setting this
 # value to `false`. Rauthy will then read the `pg_*` values
 # below to establish a Postgres connection.
+# Hiqlite, as database or as cache, requires Rauthy to be built
+# with the `hiqlite` feature, which is enabled by default.
 #
 # default: true
 # overwritten by: HIQLITE

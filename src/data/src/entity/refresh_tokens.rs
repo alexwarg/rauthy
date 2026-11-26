@@ -2,7 +2,7 @@ use crate::database::DB;
 use crate::entity::clients::Client;
 use crate::entity::user_consents::resource_key;
 use chrono::Utc;
-use hiqlite::macros::{FromRow, params, sql, sql_map};
+use rauthy_common::hql::{FromRow, params, sql, sql_map};
 use rauthy_common::is_hiqlite;
 use rauthy_derive::FromPgRow;
 use rauthy_error::{ErrorResponse, ErrorResponseType};
@@ -332,7 +332,7 @@ WHERE EXISTS (
     pub(crate) fn hql_delete_by_user_client_stmts(
         user_id: &str,
         client_id: &str,
-    ) -> [(&'static str, hiqlite::Params); 2] {
+    ) -> [(&'static str, rauthy_common::hql::Params); 2] {
         [
             (SQL_RT_DELETE_BY_USER_CLIENT, params!(user_id, client_id)),
             (SQL_RTD_DELETE_BY_USER_CLIENT, params!(user_id, client_id)),
@@ -768,6 +768,7 @@ VALUES ('rt_fail', 'u1', 1, 2, 'j_fail');
 INSERT INTO issued_tokens (jti, user_id, exp) VALUES ('j_fail', 'u1', 2);
 ";
     /// The delete of a `*_fail` row aborts: the second statement of the hiqlite discard.
+    #[cfg(feature = "hiqlite")]
     const DISCARD_FAIL_SQLITE: &str = r"
 CREATE TRIGGER rt_fail BEFORE DELETE ON refresh_tokens
 WHEN OLD.id LIKE '%_fail' BEGIN SELECT RAISE(ABORT, 'injected'); END;
@@ -784,6 +785,7 @@ CREATE TRIGGER it_fail BEFORE UPDATE ON issued_tokens
 FOR EACH ROW EXECUTE FUNCTION fail_revoke();
 ";
 
+    #[cfg(feature = "hiqlite")]
     /// An in-memory database with all hiqlite migrations and [`DISCARD_ROWS`].
     fn sqlite_db() -> hiqlite::rusqlite::Connection {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../migrations/hiqlite");
@@ -807,6 +809,7 @@ FOR EACH ROW EXECUTE FUNCTION fail_revoke();
         conn
     }
 
+    #[cfg(feature = "hiqlite")]
     fn sqlite_ids(conn: &hiqlite::rusqlite::Connection, sql: &str) -> Vec<String> {
         let mut stmt = conn.prepare(sql).unwrap();
         stmt.query_map([], |r| r.get(0))
@@ -815,6 +818,7 @@ FOR EACH ROW EXECUTE FUNCTION fail_revoke();
             .collect()
     }
 
+    #[cfg(feature = "hiqlite")]
     /// The statements of `RefreshToken::discard` against the full hiqlite schema.
     #[test]
     fn test_discard_sqlite() {
@@ -851,6 +855,7 @@ FOR EACH ROW EXECUTE FUNCTION fail_revoke();
         assert_eq!(ids(SELECT_REVOKED), vec!["j_1", "j_2"]);
     }
 
+    #[cfg(feature = "hiqlite")]
     /// The discard statements in one transaction, as `DB::hql().txn` runs them (hiqlite rolls
     /// the whole transaction back on the first failing statement): a delete that fails after the
     /// revoke leaves neither behind.
