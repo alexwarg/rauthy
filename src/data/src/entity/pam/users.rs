@@ -1,8 +1,8 @@
 use crate::database::DB;
 use crate::entity::pam::authorized_keys::AuthorizedKey;
 use crate::entity::pam::groups::{PamGroup, PamGroupType};
-use hiqlite::macros::{FromRow, params, sql, sql_map};
 use rauthy_api_types::pam::{PamGroupUserLink, PamSshAuthKeyResponse, PamUserResponse};
+use rauthy_common::hql::{FromRow, params, sql, sql_map};
 use rauthy_common::is_hiqlite;
 use rauthy_error::ErrorResponse;
 use serde::{Deserialize, Serialize};

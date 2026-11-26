@@ -11,9 +11,14 @@ license.workspace = true
 doctest = false
 
 [features]
+hiqlite = [
+    "dep:hiqlite",
+    "rauthy-api-types/hiqlite",
+    "rauthy-common/hiqlite",
+    "rauthy-error/hiqlite",
+]
 # Cache backends: `cache_be_<name>` builds `src/cache/be/<name>.rs`, see `src/cache/mod.rs`
-default = ["cache_be_hiqlite"]
-cache_be_hiqlite = []
+cache_be_hiqlite = ["hiqlite"]
 cache_be_vkv = ["dep:vkv", "dep:vkv-typed"]
 # Raft inside a region for vkv; without it, vkv nodes run standalone or multi-master
 cache_be_vkv_raft = ["cache_be_vkv", "vkv/raft"]
@@ -53,7 +58,7 @@ futures = { workspace = true }
 futures-util = { workspace = true }
 hex = { workspace = true }
 hickory-resolver = { workspace = true }
-hiqlite = { workspace = true }
+hiqlite = { workspace = true, optional = true }
 hmac-sha256 = { workspace = true }
 image = { workspace = true }
 itertools = { workspace = true }

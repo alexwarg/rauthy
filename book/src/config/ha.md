@@ -199,3 +199,8 @@ cache backend's config, see its page. An HA cluster rejects local file storage f
 and `MIGRATE_DB_FROM`. The primary node runs the one-time work on startup: initializing an empty
 database, seeding the FIDO MDS dataset, and version migrations after an upgrade. Start it first. A
 single node is always the primary node.
+
+Because this setup does not use Hiqlite at all, Rauthy can also be built without it, with only the
+feature of the cache backend: `cargo build --no-default-features --features jemalloc,cache_be_<backend>`.
+Such a build cannot migrate from Hiqlite (`MIGRATE_DB_FROM=sqlite:...`), see
+[Database Migrations](db_migration.md).

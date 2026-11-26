@@ -8,8 +8,8 @@ use crate::rauthy_config::RauthyConfig;
 use actix_web::HttpRequest;
 use actix_web::http::header;
 use chrono::Utc;
-use hiqlite::macros::{FromRow, params, sql};
 use rauthy_api_types::users::UserConsentResponse;
+use rauthy_common::hql::{FromRow, params, sql};
 use rauthy_common::is_hiqlite;
 use rauthy_common::utils::real_ip_from_req;
 use rauthy_derive::FromPgRow;
@@ -573,6 +573,7 @@ mod tests {
     use pretty_assertions::assert_eq;
     use tokio_postgres::types::ToSql;
 
+    #[cfg(feature = "hiqlite")]
     const MIGRATION_HQL: &str = include_str!("../../../../migrations/hiqlite/37_user_consents.sql");
     const MIGRATION_PG: &str =
         include_str!("../../../../migrations/postgres/V32__user_consents.sql");
@@ -656,6 +657,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "hiqlite")]
     /// The production SQL against the hiqlite migration.
     #[test]
     fn test_sql_sqlite() {
@@ -734,6 +736,7 @@ mod tests {
         assert_eq!(query(SQL_FIND_FOR_USER, &[&"u2"]).len(), 1);
     }
 
+    #[cfg(feature = "hiqlite")]
     /// All hiqlite migrations, in order.
     fn sqlite_full_schema() -> hiqlite::rusqlite::Connection {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../migrations/hiqlite");
@@ -757,6 +760,7 @@ mod tests {
         conn
     }
 
+    #[cfg(feature = "hiqlite")]
     /// The hiqlite transaction of `UserConsent::revoke` against the full schema, with
     /// `consent.enable`: the legacy refresh tokens of the user go as well.
     #[test]
@@ -769,6 +773,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "hiqlite")]
     /// Without `consent.enable`, the legacy refresh tokens stay valid for the other clients.
     #[test]
     fn test_revoke_sqlite_keeps_legacy() {
@@ -780,6 +785,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "hiqlite")]
     /// Revokes the consent of u1 for c1 twice. `rt_deleted` is the number of refresh token rows of
     /// the first revoke, `rts_left` and `jtis_revoked` the state afterwards.
     fn revoke_sqlite(
@@ -868,6 +874,7 @@ VALUES ('j_c1', 'u1', 2), ('j_legacy', 'u1', 2), ('j_c2', 'u1', 2),
         );
     }
 
+    #[cfg(feature = "hiqlite")]
     /// The hiqlite transaction of `UserConsent::revoke` on `conn`, with its result.
     fn hql_revoke_on(
         conn: &mut hiqlite::rusqlite::Connection,
@@ -894,6 +901,7 @@ VALUES ('j_c1', 'u1', 2), ('j_legacy', 'u1', 2), ('j_c2', 'u1', 2),
         ConsentRevoked::from_hql_rows(rows)
     }
 
+    #[cfg(feature = "hiqlite")]
     /// Consents of u1 with and without a resource, listed by `UserConsent::find_for_user` and
     /// revoked one by one: a consent without refresh tokens is reported as deleted, and the list
     /// ends up empty. The consent of u2 stays.

@@ -17,11 +17,11 @@ use actix_web::cookie::SameSite;
 use actix_web::http::header::{HeaderName, HeaderValue};
 use actix_web::{HttpRequest, cookie, web};
 use chrono::Utc;
-use hiqlite::macros::{FromRow, params, sql, sql_map};
 use rauthy_api_types::generic::SearchParamsIdx;
 use rauthy_common::constants::{
     CACHE_TTL_SESSION, COOKIE_SESSION, COOKIE_SESSION_FED_CM, CSRF_HEADER,
 };
+use rauthy_common::hql::{FromRow, params, sql, sql_map};
 use rauthy_common::is_hiqlite;
 use rauthy_common::utils::get_rand;
 use rauthy_derive::FromPgRow;

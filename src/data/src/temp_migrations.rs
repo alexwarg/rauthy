@@ -2,7 +2,7 @@ use crate::cache::Cache;
 use crate::database::DB;
 use crate::entity::db_version::DbVersion;
 use crate::entity::one_time_password::{OneTimePassword, OtpSecret};
-use hiqlite::params;
+use rauthy_common::hql::params;
 use rauthy_common::is_hiqlite;
 use rauthy_error::ErrorResponse;
 use semver::Version;

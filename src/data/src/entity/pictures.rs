@@ -8,9 +8,9 @@ use actix_web::http::header::{
 };
 use actix_web::{HttpResponse, HttpResponseBuilder, web};
 use futures_util::StreamExt;
-use hiqlite::macros::{FromRow, params, sql, sql_map};
 use image::ImageFormat;
 use image::imageops::FilterType;
+use rauthy_common::hql::{FromRow, params, sql, sql_map};
 use rauthy_common::is_hiqlite;
 use rauthy_common::utils::new_store_id;
 use rauthy_derive::FromPgRow;

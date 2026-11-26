@@ -4,7 +4,7 @@ use crate::entity::magic_links::{MagicLink, MagicLinkUsage};
 use crate::migration::bootstrap::bootstrap_additional_data;
 use crate::rauthy_config::RauthyConfig;
 use chrono::Utc;
-use hiqlite::macros::params;
+use rauthy_common::hql::params;
 use rauthy_common::is_hiqlite;
 use rauthy_common::utils::deserialize;
 use rauthy_error::ErrorResponse;

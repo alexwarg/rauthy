@@ -1,13 +1,16 @@
-use crate::cache::{self, Cache, StartCtx};
+use crate::cache::{self, StartCtx};
 use crate::entity::db_version::DbVersion;
 use crate::fido_mds::dataset::MdsDataset;
 use crate::migration::db_migrate_dev::migrate_dev_data;
 use crate::migration::{anti_lockout, bootstrap, db_migrate};
-use crate::rauthy_config::RauthyConfig;
+use crate::rauthy_config::{NodeConfig, RauthyConfig};
 use crate::shutdown;
 use futures_util::StreamExt;
+#[cfg(feature = "hiqlite")]
 use hiqlite::macros::embed::*;
-use rauthy_common::{is_hiqlite, is_postgres};
+#[cfg(feature = "hiqlite")]
+use rauthy_common::is_postgres;
+use rauthy_common::{hql, is_hiqlite};
 use rauthy_error::ErrorResponse;
 use rustls::pki_types::CertificateDer;
 use rustls::pki_types::pem::PemObject;
@@ -24,13 +27,14 @@ use tracing::{debug, error, info, warn};
 
 pub type PgClient = deadpool_postgres::Object;
 
-static HIQLITE_CLIENT: OnceLock<hiqlite::Client> = OnceLock::new();
+static HIQLITE_CLIENT: OnceLock<hql::Client> = OnceLock::new();
 static PG_POOL: OnceLock<deadpool_postgres::Pool> = OnceLock::new();
 
 mod migrations_postgres {
     refinery::embed_migrations!("../../migrations/postgres");
 }
 
+#[cfg(feature = "hiqlite")]
 #[derive(Embed)]
 #[folder = "../../migrations/hiqlite"]
 struct MigrationsHiqlite;
@@ -38,9 +42,9 @@ struct MigrationsHiqlite;
 pub struct DB;
 
 impl DB {
-    /// Starts the Hiqlite node, if a `NodeConfig` is given (Hiqlite as database or cache), connects
-    /// to Postgres, and starts the cache backend.
-    pub async fn init(config: Option<hiqlite::NodeConfig>) -> Result<(), ErrorResponse> {
+    /// Starts the Hiqlite node, if a `NodeConfig` is given (Hiqlite as database or cache), and
+    /// connects to Postgres and starts the cache backend.
+    pub async fn init(config: Option<NodeConfig>) -> Result<(), ErrorResponse> {
         if HIQLITE_CLIENT.get().is_some() || cache::is_backend_set() {
             panic!("DB::init() must only be called once at startup");
         }
@@ -53,11 +57,22 @@ impl DB {
             Self::init_connect_postgres().await?;
             return Self::init_cache_backend().await;
         };
+        // Without the `hiqlite` feature, `NodeConfig` is uninhabited and this cannot be reached.
+        #[cfg(not(feature = "hiqlite"))]
+        match config {}
+        #[cfg(feature = "hiqlite")]
+        {
+            Self::init_hiqlite(config).await?;
+            Self::init_cache_backend().await
+        }
+    }
 
+    #[cfg(feature = "hiqlite")]
+    async fn init_hiqlite(config: NodeConfig) -> Result<(), ErrorResponse> {
         // Note: Hiqlite always starts its DB layer together with the cache. With Postgres + Hiqlite
         // cache, the Hiqlite DB is started as well, but it won't do anything else than heartbeats
         // between the nodes.
-        let client = hiqlite::start_node_with_cache::<Cache>(config).await?;
+        let client = hiqlite::start_node_with_cache::<cache::Cache>(config).await?;
         let node = client.clone();
         shutdown::register("Hiqlite", move || async move { Ok(node.shutdown().await?) });
 
@@ -75,7 +90,7 @@ impl DB {
 
         let _ = HIQLITE_CLIENT.set(client);
 
-        Self::init_cache_backend().await
+        Ok(())
     }
 
     async fn init_cache_backend() -> Result<(), ErrorResponse> {
@@ -90,7 +105,7 @@ impl DB {
 
     /// Returns the static handle to the Hiqlite client
     #[inline]
-    pub fn hql() -> &'static hiqlite::Client {
+    pub fn hql() -> &'static hql::Client {
         HIQLITE_CLIENT
             .get()
             .expect("Hiqlite is not running with this config, or DB::init() was not called")
@@ -229,6 +244,7 @@ impl DB {
         let db_version = DbVersion::check_app_version().await?;
 
         if is_hiqlite() {
+            #[cfg(feature = "hiqlite")]
             Self::hql().migrate::<MigrationsHiqlite>().await?;
         } else {
             debug!("Migrating data from ../../migrations/postgres");
@@ -266,9 +282,15 @@ impl DB {
             sleep(Duration::from_secs(10)).await;
 
             if from.starts_with("sqlite:") {
+                #[cfg(feature = "hiqlite")]
                 if let Err(err) = db_migrate::migrate_from_sqlite(&from).await {
                     panic!("Error during db migration: {err:?}");
                 }
+                #[cfg(not(feature = "hiqlite"))]
+                panic!(
+                    "`MIGRATE_DB_FROM=sqlite:..` requires Rauthy to be built with the `hiqlite` \
+                    feature"
+                );
             } else if from.starts_with("postgres") {
                 if let Err(err) = db_migrate::migrate_from_postgres().await {
                     panic!("Error during db migration: {err:?}");
@@ -540,7 +562,7 @@ pub(crate) async fn pg_test_conn(pool: &deadpool_postgres::Pool, schema: &str) -
 /// Starts a single hiqlite node with all migrations for the tests of this crate, once per test
 /// binary, and sets the database type to hiqlite. The node runs on a runtime of its own, so that
 /// it outlives the runtime of the test that started it.
-#[cfg(test)]
+#[cfg(all(test, feature = "hiqlite"))]
 pub(crate) fn init_test_hiqlite() {
     static INIT: std::sync::Once = std::sync::Once::new();
 
@@ -587,7 +609,7 @@ pub(crate) fn init_test_hiqlite() {
                     ..Default::default()
                 };
 
-                let client = hiqlite::start_node_with_cache::<Cache>(config)
+                let client = hiqlite::start_node_with_cache::<cache::Cache>(config)
                     .await
                     .unwrap();
                 client.wait_until_healthy_db().await;

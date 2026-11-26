@@ -5,6 +5,8 @@
 //! the backend, which it parses from its own `[cache.<name>]` section in `parse_config(section)`.
 //! The backends built are `BUILT` in `cache/mod.rs`; each defines its name as `NAME` itself.
 //!
+//! Generic settings, like `cache.data_dir`, are not part of a backend's config.
+//!
 //! Config, startup and shutdown run once, so they use `dyn` and boxed futures. The cache calls
 //! themselves go through the `CacheClient` enum without either.
 

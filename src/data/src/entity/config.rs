@@ -1,4 +1,4 @@
-use hiqlite::macros::FromRow;
+use rauthy_common::hql::FromRow;
 use rauthy_derive::FromPgRow;
 use serde::Deserialize;
 

@@ -66,6 +66,7 @@ pub(crate) use config::parse_config;
 pub use config::{BackendConfig, StartCtx, default_config};
 use futures_util::future::{Either, ready};
 use futures_util::{FutureExt, TryFutureExt};
+#[cfg(feature = "hiqlite")]
 use hiqlite::macros::CacheVariants;
 use rauthy_common::constants::CACHE_INVALIDATION_DELAY;
 use rauthy_error::{ErrorResponse, ErrorResponseType};
@@ -156,7 +157,8 @@ const BUILT: &[(&str, config::ParseFn)] = &[
 /// CAUTION: DO NOT change the order when adding new entries to now have false-positive
 /// during updates for already existing environments. Caches are not indexed via String / Name,
 /// but via u32 internally.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, CacheVariants)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "hiqlite", derive(CacheVariants))]
 pub enum Cache {
     Atproto,
     App,
@@ -883,6 +885,7 @@ pub(crate) mod tests {
     pub(crate) const ALL: [Cache; 24] = super::ALL_CACHES;
 
     /// Makes sure `ALL` contains every variant: hiqlite's derive lists all of them.
+    #[cfg(feature = "hiqlite")]
     #[test]
     fn all_contains_every_variant() {
         use hiqlite::CacheVariants;

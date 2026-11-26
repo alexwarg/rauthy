@@ -1,7 +1,7 @@
 use crate::database::DB;
 use crate::entity::pam::hosts::PamHost;
-use hiqlite::macros::{FromRow, params, sql, sql_map};
 use rauthy_api_types::pam::{PamGroupMembersResponse, PamGroupResponse};
+use rauthy_common::hql::{FromRow, params, sql, sql_map};
 use rauthy_common::is_hiqlite;
 use rauthy_error::{ErrorResponse, ErrorResponseType};
 use serde::{Deserialize, Serialize};

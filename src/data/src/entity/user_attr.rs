@@ -3,13 +3,12 @@ use crate::database::DB;
 use crate::entity::scopes::Scope;
 use crate::entity::users::User;
 use deadpool_postgres::GenericClient;
-use hiqlite::Params;
-use hiqlite::macros::{FromRow, params, sql, sql_map};
 use rauthy_api_types::users::{
     UserAttrConfigRequest, UserAttrConfigTyp, UserAttrConfigValueResponse, UserAttrValueResponse,
     UserAttrValuesUpdateRequest,
 };
 use rauthy_common::constants::{CACHE_TTL_APP, CACHE_TTL_USER, IDX_SCOPES, IDX_USER_ATTR_CONFIG};
+use rauthy_common::hql::{FromRow, Params, params, sql, sql_map};
 use rauthy_common::is_hiqlite;
 use rauthy_common::utils::{csv_remove, csv_rename};
 use rauthy_derive::FromPgRow;
@@ -733,7 +732,7 @@ impl From<UserAttrValueEntity> for UserAttrValueResponse {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "hiqlite"))]
 mod tests {
     use super::*;
     use crate::database::init_test_hiqlite;

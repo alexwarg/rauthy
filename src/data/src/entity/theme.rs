@@ -1,10 +1,10 @@
 use crate::cache::Cache;
 use crate::database::DB;
 use chrono::Utc;
-use hiqlite::macros::{SqlShape, params, sql, sql_map};
 use rauthy_api_types::themes::ThemeRequestResponse;
 use rauthy_common::compression::{compress_br, compress_gzip};
 use rauthy_common::constants::BUILD_TIME;
+use rauthy_common::hql::{SqlShape, params, sql, sql_map};
 use rauthy_common::is_hiqlite;
 use rauthy_common::utils::{deserialize, serialize};
 use rauthy_error::ErrorResponse;
@@ -29,8 +29,8 @@ pub struct ThemeCssFull {
     pub border_radius: String,
 }
 
-impl From<&mut hiqlite::Row<'_>> for ThemeCssFull {
-    fn from(row: &mut hiqlite::Row<'_>) -> Self {
+impl From<&mut rauthy_common::hql::Row<'_>> for ThemeCssFull {
+    fn from(row: &mut rauthy_common::hql::Row<'_>) -> Self {
         let version: i64 = row.get("version");
         let (light, dark) = if version == 1 {
             let light = ThemeCss::from(row.get::<Vec<u8>>("light").as_slice());

@@ -12,13 +12,13 @@ use aws_lc_rs::signature::{
 };
 use cryptr::{EncKeys, EncValue};
 use ed25519_compact::Noise;
-use hiqlite::macros::{FromRow, params, sql, sql_map};
 use postgres_types::Type;
 use rauthy_api_types::oidc::{JWKSCerts, JWKSPublicKeyCerts};
 use rauthy_common::compression::ContentEncoding;
 use rauthy_common::constants::{
     APPLICATION_JSON, CACHE_TTL_APP, IDX_JWK_KID, IDX_JWK_LATEST, IDX_JWKS, IDX_JWKS_CERTS,
 };
+use rauthy_common::hql::{FromRow, params, sql, sql_map};
 use rauthy_common::utils::{
     base64_url_encode, base64_url_no_pad_decode, base64_url_no_pad_decode_buf, get_rand,
 };

@@ -14,9 +14,12 @@ rust-version = "1.95.0"
 autotests = false
 
 [features]
-default = ["jemalloc"]
+default = ["jemalloc", "hiqlite", "cache_be_hiqlite"]
 jemalloc = ["dep:tikv-jemallocator"]
-# Cache backends (`cache.backend = <name>`), Hiqlite is always built
+# Hiqlite as database (`database.hiqlite = true`)
+hiqlite = ["rauthy-data/hiqlite", "rauthy-handlers/hiqlite", "rauthy-schedulers/hiqlite"]
+# Cache backends (`cache.backend = <name>`), at least one is needed
+cache_be_hiqlite = ["hiqlite", "rauthy-data/cache_be_hiqlite"]
 # vkv, embedded
 cache_be_vkv = ["rauthy-data/cache_be_vkv"]
 # vkv with Raft inside a region (`[cache.vkv]` members); without it, vkv nodes are standalone or

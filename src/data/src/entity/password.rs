@@ -2,13 +2,13 @@ use crate::cache::Cache;
 use crate::database::DB;
 use actix_web::web;
 use argon2::{Algorithm, Argon2, PasswordHasher, Version};
-use hiqlite::macros::{FromRow, params, sql, sql_map};
 use rauthy_api_types::generic::{
     PasswordHashTimesRequest, PasswordPolicyRequest, PasswordPolicyResponse,
 };
 use rauthy_common::constants::{
     ARGON2ID_M_COST_MIN, ARGON2ID_T_COST_MIN, CACHE_TTL_APP, IDX_PASSWORD_RULES,
 };
+use rauthy_common::hql::{FromRow, params, sql, sql_map};
 use rauthy_common::is_hiqlite;
 use rauthy_common::utils::{deserialize, serialize};
 use rauthy_derive::FromPgRow;
