@@ -19,8 +19,8 @@ static DNS_RESOLVER: LazyLock<TokioResolver> = LazyLock::new(|| {
 /// `_atproto.<handle>` record.
 pub async fn resolve_txt(query: &str) -> Result<Vec<String>, ErrorResponse> {
     let key = format!("dns_txt:{query}");
-    if let Some(cached) = DB::hql()
-        .get::<_, _, Vec<String>>(Cache::Atproto, key.as_str())
+    if let Some(cached) = DB::cache()
+        .get::<Vec<String>>(Cache::Atproto, key.as_str())
         .await?
     {
         return Ok(cached);
@@ -41,8 +41,8 @@ pub async fn resolve_txt(query: &str) -> Result<Vec<String>, ErrorResponse> {
         })
         .collect();
 
-    DB::hql()
-        .put(Cache::Atproto, key.as_str(), &records, CACHE_TTL_ATPROTO)
+    DB::cache()
+        .put(Cache::Atproto, key, &records, CACHE_TTL_ATPROTO)
         .await?;
     Ok(records)
 }

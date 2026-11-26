@@ -174,10 +174,10 @@ impl Client {
 
         let expected_did = identity.as_ref().map(|(did, _)| did.to_string());
 
-        DB::hql()
+        DB::cache()
             .put(
                 Cache::Atproto,
-                state,
+                state.to_string(),
                 &AuthorizeState {
                     iss: metadata.issuer.clone(),
                     dpop_key,
@@ -226,8 +226,8 @@ impl Client {
 
         // Reading and removing in one atomic step prevents a replayed callback from reusing the
         // state, with no lookup-then-delete race in between
-        let state: AuthorizeState = DB::hql()
-            .get_remove(Cache::Atproto, params.state.as_str())
+        let state: AuthorizeState = DB::cache()
+            .get_remove(Cache::Atproto, params.state.clone())
             .await?
             .ok_or_else(|| {
                 ErrorResponse::new(ErrorResponseType::BadRequest, "unknown authorization state")

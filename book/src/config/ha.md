@@ -179,3 +179,23 @@ cluster as long as the other nodes are reachable.
 > rule this out completely: node 1 then never forms a cluster without the other nodes answering. All
 > nodes must then be started together (e.g. `podManagementPolicy: Parallel`), and a recovery that
 > starts node 1 alone needs it unset for that start.
+
+## Postgres without Hiqlite
+
+With `database.hiqlite = false` and a `database.cache_backend` other than `hiqlite`, Rauthy does not
+start Hiqlite at all. The Hiqlite values in `[cluster]` (`node_id`, `nodes`, secrets, ...) are
+ignored, only `cluster.data_dir`, `cluster.ha_cluster`, `cluster.primary_node` and the backend's
+`[cluster.<backend>]` section are used. Each cache backend is described, with its section, on its
+own page below this one.
+
+```toml
+[cluster]
+data_dir = '/var/lib/rauthy'
+ha_cluster = true
+# `true` on exactly one node. Start it first.
+primary_node = false
+```
+
+The primary node runs the one-time work on startup: initializing an empty database, seeding the
+FIDO MDS dataset, and version migrations after an upgrade. A single node (`ha_cluster = false`)
+must be the primary node.

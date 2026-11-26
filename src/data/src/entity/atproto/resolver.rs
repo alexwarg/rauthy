@@ -133,8 +133,8 @@ pub async fn authorization_server_metadata(
 /// without a valid `atproto_pds` service.
 async fn resolve_identity(input: &str) -> Result<(Did, String), ErrorResponse> {
     let key = format!("identity:{input}");
-    if let Some(cached) = DB::hql()
-        .get::<_, _, CachedIdentity>(Cache::Atproto, key.as_str())
+    if let Some(cached) = DB::cache()
+        .get::<CachedIdentity>(Cache::Atproto, key.as_str())
         .await?
     {
         return match cached {
@@ -179,9 +179,7 @@ async fn resolve_identity(input: &str) -> Result<(Did, String), ErrorResponse> {
         ),
         Err(_) => (CachedIdentity::NotFound, CACHE_TTL_ATPROTO_NEGATIVE),
     };
-    DB::hql()
-        .put(Cache::Atproto, key.as_str(), &cached, ttl)
-        .await?;
+    DB::cache().put(Cache::Atproto, key, &cached, ttl).await?;
     resolved
 }
 
@@ -331,11 +329,13 @@ async fn cached_fetch_json<T: Serialize + DeserializeOwned>(
     key: &str,
     ttl: Option<i64>,
 ) -> Result<T, ErrorResponse> {
-    if let Some(cached) = DB::hql().get::<_, _, T>(Cache::Atproto, key).await? {
+    if let Some(cached) = DB::cache().get::<T>(Cache::Atproto, key).await? {
         return Ok(cached);
     }
     let value = fetch_json::<T>(url).await?;
-    DB::hql().put(Cache::Atproto, key, &value, ttl).await?;
+    DB::cache()
+        .put(Cache::Atproto, key.to_string(), &value, ttl)
+        .await?;
     Ok(value)
 }
 

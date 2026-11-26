@@ -54,7 +54,7 @@ pub async fn send(
     // do not share a nonce, and a callback landing on a different cluster node still finds the
     // nonce this login issued. The prefix keeps it separate from the state and session keys.
     let nonce_cache_key = format!("dpop_nonce:{nonce_key}");
-    let nonce: Option<String> = DB::hql()
+    let nonce: Option<String> = DB::cache()
         .get(Cache::Atproto, nonce_cache_key.as_str())
         .await?;
 
@@ -85,10 +85,10 @@ pub async fn send(
         && Some(next_nonce) != nonce.as_deref()
     {
         let next_nonce = next_nonce.to_string();
-        DB::hql()
+        DB::cache()
             .put(
                 Cache::Atproto,
-                nonce_cache_key.as_str(),
+                nonce_cache_key.clone(),
                 &next_nonce,
                 CACHE_TTL_AUTH_PROVIDER_CALLBACK,
             )

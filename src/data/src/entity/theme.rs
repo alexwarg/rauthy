@@ -105,7 +105,7 @@ impl From<ThemeCssFull> for ThemeRequestResponse {
 impl ThemeCssFull {
     /// Returns either the custom theme for a client, if it exists, and the default on any error.
     pub async fn find_with_default(client_id: String) -> Result<Self, ErrorResponse> {
-        if let Some(slf) = DB::hql().get(Cache::ThemeTs, &client_id).await? {
+        if let Some(slf) = DB::cache().get(Cache::ThemeTs, &client_id).await? {
             return Ok(slf);
         }
 
@@ -119,7 +119,9 @@ impl ThemeCssFull {
         }
         .unwrap_or_default();
 
-        DB::hql().put(Cache::ThemeTs, client_id, &slf, None).await?;
+        DB::cache()
+            .put(Cache::ThemeTs, client_id, &slf, None)
+            .await?;
 
         Ok(slf)
     }
@@ -158,7 +160,7 @@ impl ThemeCssFull {
     /// Returns the CSS variables for the light theme to be inserted directly into
     /// an E-Mail `body { }` CSS.
     pub async fn find_theme_variables_email() -> Result<String, ErrorResponse> {
-        if let Some(bytes) = DB::hql()
+        if let Some(bytes) = DB::cache()
             .get_bytes(Cache::Html, CACHE_KEY_EMAIL_CSS)
             .await?
         {
@@ -171,7 +173,7 @@ impl ThemeCssFull {
         full.light.append_css(&mut vars)?;
         write!(vars, "--border-radius:{};", full.border_radius)?;
 
-        DB::hql()
+        DB::cache()
             .put_bytes(
                 Cache::Html,
                 CACHE_KEY_EMAIL_CSS,
@@ -207,8 +209,8 @@ impl ThemeCssFull {
             DB::pg_execute(sql, &[&id]).await?;
         }
 
-        DB::hql().clear_cache(Cache::ThemeTs).await?;
-        DB::hql().clear_cache(Cache::Html).await?;
+        DB::cache().clear_cache(Cache::ThemeTs).await?;
+        DB::cache().clear_cache(Cache::Html).await?;
 
         Ok(())
     }
@@ -255,8 +257,8 @@ SET last_update = $2, version = $3, light = $4, dark = $5, border_radius = $6
             .await?;
         }
 
-        DB::hql().clear_cache(Cache::ThemeTs).await?;
-        DB::hql().clear_cache(Cache::Html).await?;
+        DB::cache().clear_cache(Cache::ThemeTs).await?;
+        DB::cache().clear_cache(Cache::Html).await?;
 
         Ok(())
     }
@@ -279,8 +281,9 @@ impl ThemeCssFull {
         Ok(res)
     }
 
-    pub async fn br(client_id: &str) -> Result<Vec<u8>, ErrorResponse> {
-        if let Some(bytes) = DB::hql()
+    /// A cache hit hands out the stored value without copying it.
+    pub async fn br(client_id: &str) -> Result<bytes::Bytes, ErrorResponse> {
+        if let Some(bytes) = DB::cache()
             .get_bytes(Cache::Html, Self::cache_key_br(client_id))
             .await?
         {
@@ -289,7 +292,7 @@ impl ThemeCssFull {
 
         let plain = Self::plain(client_id.to_string()).await?;
         let compressed = compress_br(plain.as_bytes()).await?;
-        DB::hql()
+        DB::cache()
             .put_bytes(
                 Cache::Html,
                 Self::cache_key_br(client_id),
@@ -298,11 +301,12 @@ impl ThemeCssFull {
             )
             .await?;
 
-        Ok(compressed)
+        Ok(compressed.into())
     }
 
-    pub async fn gzip(client_id: &str) -> Result<Vec<u8>, ErrorResponse> {
-        if let Some(bytes) = DB::hql()
+    /// A cache hit hands out the stored value without copying it.
+    pub async fn gzip(client_id: &str) -> Result<bytes::Bytes, ErrorResponse> {
+        if let Some(bytes) = DB::cache()
             .get_bytes(Cache::Html, Self::cache_key_gzip(client_id))
             .await?
         {
@@ -311,7 +315,7 @@ impl ThemeCssFull {
 
         let plain = Self::plain(client_id.to_string()).await?;
         let compressed = compress_gzip(plain.as_bytes()).await?;
-        DB::hql()
+        DB::cache()
             .put_bytes(
                 Cache::Html,
                 Self::cache_key_gzip(client_id),
@@ -320,7 +324,7 @@ impl ThemeCssFull {
             )
             .await?;
 
-        Ok(compressed)
+        Ok(compressed.into())
     }
 
     pub fn as_css(&self) -> Result<String, ErrorResponse> {
