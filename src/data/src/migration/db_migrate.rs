@@ -1,3 +1,6 @@
+// Most imports are only used by the SQLite migration.
+#![cfg_attr(not(feature = "hiqlite"), allow(unused_imports))]
+
 use crate::database::DB;
 use crate::entity::api_keys::ApiKeyEntity;
 use crate::entity::auth_providers::AuthProvider;
@@ -46,9 +49,9 @@ use crate::fido_mds::mds_entry::MdsEntrySimple;
 use crate::fido_mds::metadata::MdsMetadata;
 use crate::migration::inserts;
 use crate::rauthy_config::RauthyConfig;
-use hiqlite::macros::params;
 use itertools::Itertools;
 use rauthy_common::constants::RAUTHY_VERSION;
+use rauthy_common::hql::params;
 use rauthy_common::utils::deserialize;
 use rauthy_error::ErrorResponse;
 use semver::Version;
@@ -57,6 +60,7 @@ use std::fmt::Debug;
 use std::str::FromStr;
 use tracing::{debug, info};
 
+#[cfg(feature = "hiqlite")]
 fn query_sqlite<T>(
     conn: &hiqlite::rusqlite::Connection,
     query: &str,
@@ -81,6 +85,7 @@ where
 /// Note: This uses `rusqlite` blocking calls, but we don't really care, since this function
 /// will be executed at startup only once, before the API is even up and running. Blocking calls
 /// here will make the code cleaner.
+#[cfg(feature = "hiqlite")]
 pub async fn migrate_from_sqlite(db_from: &str) -> Result<(), ErrorResponse> {
     info!("Starting migration to another DB");
 

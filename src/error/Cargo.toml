@@ -5,6 +5,9 @@ edition.workspace = true
 authors.workspace = true
 license.workspace = true
 
+[features]
+hiqlite = ["dep:hiqlite"]
+
 [dependencies]
 actix-multipart = { workspace = true }
 actix-web = { workspace = true }
@@ -15,7 +18,7 @@ css-color = { workspace = true }
 cryptr = { workspace = true }
 deadpool = { workspace = true }
 ed25519-compact = { workspace = true }
-hiqlite = { workspace = true }
+hiqlite = { workspace = true, optional = true }
 image = { workspace = true }
 oxrdf = { workspace = true }
 oxttl = { workspace = true }

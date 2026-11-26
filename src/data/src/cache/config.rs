@@ -6,6 +6,8 @@
 //! `#[cache_backends]` generates [`registry`](super::registry) from the backend modules in
 //! `cache/mod.rs`.
 //!
+//! Generic settings, like `cache.data_dir`, are not part of a backend's config.
+//!
 //! Config, startup and shutdown run once, so they use `dyn` and boxed futures. The cache calls
 //! themselves go through the `CacheClient` enum without either.
 
@@ -70,15 +72,18 @@ pub struct StartCtx<'a> {
     pub data_dir: &'a str,
 }
 
-/// The config before `cache.backend` is parsed: the default backend.
+/// The config before `cache.backend` is parsed: the default backend. In a build without
+/// it, a placeholder that fails when used, the same way as parsing it would.
 #[must_use]
 pub fn default_config() -> Box<dyn BackendConfig> {
-    let parse = registry()
+    match registry()
         .into_iter()
         .find(|b| b.name == DEFAULT_BACKEND)
         .and_then(|b| b.parse)
-        .expect("the default backend is always built");
-    parse(toml::Table::new())
+    {
+        Some(parse) => parse(toml::Table::new()),
+        None => Box::new(NotBuilt(DEFAULT_BACKEND)),
+    }
 }
 
 /// Parses `cache.backend` (`name`, the default backend if `None`) and the backend's
@@ -113,6 +118,31 @@ pub(crate) fn parse_config(name: Option<&str>, cache: &mut toml::Table) -> Box<d
     parse(section)
 }
 
+/// See [`default_config`].
+#[derive(Debug)]
+struct NotBuilt(&'static str);
+
+impl BackendConfig for NotBuilt {
+    fn name(&self) -> &'static str {
+        self.0
+    }
+
+    fn needs_hiqlite(&self) -> bool {
+        self.0 == "hiqlite"
+    }
+
+    fn start<'a>(
+        &'a self,
+        _ctx: &'a StartCtx<'a>,
+    ) -> BoxFuture<'a, Result<CacheClient, ErrorResponse>> {
+        panic!(
+            "`cache.backend = {}` requires Rauthy to be built with the `cache_be_{}` \
+            feature",
+            self.0, self.0
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -135,6 +165,7 @@ mod tests {
     /// A `[<name>]` section of `[cache]` for every registered backend except `selected`, taken from
     /// the registry, so a new backend needs no change here. The content does not matter: the
     /// sections of other backends are only removed.
+    #[cfg(feature = "cache_be_hiqlite")]
     fn other_backend_sections(selected: &str) -> String {
         registry()
             .iter()
@@ -143,6 +174,7 @@ mod tests {
             .collect()
     }
 
+    #[cfg(feature = "cache_be_hiqlite")]
     #[test]
     fn hiqlite_ignores_the_config_of_other_backends() {
         let src = format!("data_dir = 'x'\n{}", other_backend_sections("hiqlite"));

@@ -29,8 +29,6 @@ use actix_web::HttpRequest;
 use argon2::PasswordHash;
 use chrono::Utc;
 use core::str::Split;
-use hiqlite::Params;
-use hiqlite::macros::{FromRow, params, sql, sql_map};
 use rauthy_api_types::PatchOp;
 use rauthy_api_types::generic::SearchParamsIdx;
 use rauthy_api_types::users::{
@@ -41,6 +39,7 @@ use rauthy_api_types::users::{
 use rauthy_common::constants::{
     CACHE_TTL_APP, CACHE_TTL_USER, IDX_USER_COUNT, IDX_USERS, RAUTHY_ADMIN_ROLE,
 };
+use rauthy_common::hql::{FromRow, Params, ReadPolicy, params, sql, sql_map};
 use rauthy_common::is_hiqlite;
 use rauthy_common::password_hasher::{ComparePasswords, HashPassword};
 use rauthy_common::utils::{csv_remove, csv_rename, new_store_id, real_ip_from_req};
@@ -537,7 +536,7 @@ WHERE user_id = $1
                             .query_consistent(
                                 sql!("SELECT 1 FROM users WHERE id = $1"),
                                 params!(&self.id),
-                                hiqlite::ReadPolicy::LeaseRead,
+                                ReadPolicy::LeaseRead,
                             )
                             .await
                         {
@@ -3016,9 +3015,11 @@ mod tests {
         Ok(())
     }
 
+    #[cfg(feature = "hiqlite")]
     /// Serializes the tests on the shared hiqlite node, which share the user count
     static HQL_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
+    #[cfg(feature = "hiqlite")]
     /// A user inserted into the test hiqlite node, with the email `{id}@example.com`
     async fn hql_insert_user(id: &str, picture_id: Option<&str>) -> User {
         User::insert(User {
@@ -3033,10 +3034,12 @@ mod tests {
         .unwrap()
     }
 
+    #[cfg(feature = "hiqlite")]
     async fn hql_cached(idx: String) -> Option<User> {
         Cache::get(Cache::User, idx).await.unwrap()
     }
 
+    #[cfg(feature = "hiqlite")]
     async fn hql_picture_ids() -> Vec<String> {
         DB::hql()
             .query_raw("SELECT id FROM pictures ORDER BY id", params!())
@@ -3068,6 +3071,7 @@ mod tests {
         assert!(!hql_delete_recovered(Ok(0), false, true).unwrap());
     }
 
+    #[cfg(feature = "hiqlite")]
     /// A delete through a stale copy of a user another delete already removed returns NotFound
     /// and leaves the user count alone, but still clears the cache entries a concurrent
     /// `User::save` may have put back.
@@ -3095,6 +3099,7 @@ mod tests {
         assert!(hql_cached(idx_email).await.is_none());
     }
 
+    #[cfg(feature = "hiqlite")]
     /// The picture removed with a user is the one of the deleted row, not the one of a stale
     /// copy, and it is gone once the delete returned.
     #[tokio::test]
@@ -3122,6 +3127,7 @@ mod tests {
         assert!(!pictures.iter().any(|i| i == "del_pic_new"), "{pictures:?}");
     }
 
+    #[cfg(feature = "hiqlite")]
     /// Inserts for the user `{user_id}` an access token `{user_id}_at`, a refresh token
     /// `{user_id}_rt` and a device refresh token `{user_id}_rtd`, whose access tokens are
     /// `{user_id}_rt_at` and `{user_id}_rtd_at`.
@@ -3168,6 +3174,7 @@ mod tests {
             });
     }
 
+    #[cfg(feature = "hiqlite")]
     /// The ids of the refresh tokens and device refresh tokens of the user
     async fn hql_refresh_token_ids(user_id: &str) -> Vec<String> {
         DB::hql()
@@ -3183,6 +3190,7 @@ mod tests {
             .collect()
     }
 
+    #[cfg(feature = "hiqlite")]
     async fn hql_revoked(jti: &str) -> bool {
         let mut rows = DB::hql()
             .query_raw(
@@ -3195,6 +3203,7 @@ mod tests {
         revoked == Some(1)
     }
 
+    #[cfg(feature = "hiqlite")]
     /// The delete revokes every access token of the user, and the access tokens of its refresh
     /// tokens, which the cascade of the user row removes, in the same transaction.
     #[tokio::test]
@@ -3270,6 +3279,7 @@ mod tests {
         assert!(rts.is_empty());
     }
 
+    #[cfg(feature = "hiqlite")]
     /// Pages through all users with the real batch SQL on an in-memory SQLite, the way
     /// `EmailJob::task_execute` and `ClientScim::sync_users_exec` advance their cursors.
     #[test]

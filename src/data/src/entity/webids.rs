@@ -1,12 +1,12 @@
 use crate::cache::Cache;
 use crate::database::DB;
 use crate::rauthy_config::RauthyConfig;
-use hiqlite::macros::{FromRow, params, sql, sql_map};
 use oxrdf::vocab::rdf;
 use oxrdf::{LiteralRef, NamedNodeRef, TripleRef};
 use oxttl::{NTriplesParser, NTriplesSerializer, TurtleParser, TurtleSerializer};
 use rauthy_api_types::users::WebIdResponse;
 use rauthy_common::constants::CACHE_TTL_USER;
+use rauthy_common::hql::{FromRow, params, sql, sql_map};
 use rauthy_common::is_hiqlite;
 use rauthy_derive::FromPgRow;
 use rauthy_error::ErrorResponse;

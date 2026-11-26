@@ -2,12 +2,12 @@ use crate::database::DB;
 use crate::entity::pam::users::PamUser;
 use cryptr::EncValue;
 use cryptr::utils::secure_random_alnum;
-use hiqlite::macros::{FromRow, params, sql, sql_map};
 use rauthy_api_types::pam::{
     PamGroupMembersResponse, PamGroupType, PamHostAccessResponse, PamHostDetailsResponse,
     PamHostSimpleResponse, PamHostUpdateRequest,
 };
 use rauthy_common::constants::{PAM_WHEEL_ID, PAM_WHEEL_NAME, SECRET_LEN_CLIENTS};
+use rauthy_common::hql::{FromRow, params, sql, sql_map};
 use rauthy_common::is_hiqlite;
 use rauthy_error::{ErrorResponse, ErrorResponseType};
 use serde::{Deserialize, Serialize};

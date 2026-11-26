@@ -1194,6 +1194,9 @@ scan_window = '5s'
 # You can opt-out and use Postgres instead by setting this
 # value to `false`. Rauthy will then read the `pg_*` values
 # below to establish a Postgres connection.
+# Hiqlite as database requires Rauthy to be built with the
+# `hiqlite` feature, as cache with `cache_be_hiqlite`. Both are
+# enabled by default.
 #
 # default: true
 # overwritten by: HIQLITE

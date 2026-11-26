@@ -5,6 +5,9 @@ edition.workspace = true
 authors.workspace = true
 license.workspace = true
 
+[features]
+hiqlite = ["dep:hiqlite", "rauthy-data/hiqlite"]
+
 [dependencies]
 rauthy-common = { path = "../common" }
 rauthy-error = { path = "../error" }
@@ -15,7 +18,7 @@ rauthy-service = { path = "../service" }
 actix-web = { workspace = true }
 chrono = { workspace = true }
 cron = { workspace = true }
-hiqlite = { workspace = true }
+hiqlite = { workspace = true, optional = true }
 reqwest = { workspace = true }
 semver = { workspace = true }
 tracing = { workspace = true }

@@ -301,6 +301,7 @@ impl From<tokio_postgres::Error> for ErrorResponse {
     }
 }
 
+#[cfg(feature = "hiqlite")]
 impl From<hiqlite::Error> for ErrorResponse {
     fn from(value: hiqlite::Error) -> Self {
         debug!("hiqlite::Error: {value:?}");
@@ -548,6 +549,7 @@ impl From<s3_simple::S3Error> for ErrorResponse {
     }
 }
 
+#[cfg(feature = "hiqlite")]
 impl From<hiqlite::rusqlite::Error> for ErrorResponse {
     fn from(value: hiqlite::rusqlite::Error) -> Self {
         debug!("rusqlite::Error: {value:?}");

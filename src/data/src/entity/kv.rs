@@ -2,10 +2,10 @@ use crate::database::DB;
 use actix_web::HttpResponse;
 use cryptr::EncValue;
 use cryptr::utils::secure_random_alnum;
-use hiqlite::macros::{FromRow, params, sql, sql_map};
 use rauthy_api_types::kv::{
     KVAccessResponse, KVNamespaceResponse, KVParams, KVValueRequest, KVValueResponse,
 };
+use rauthy_common::hql::{FromRow, params, sql, sql_map};
 use rauthy_common::is_hiqlite;
 use rauthy_derive::FromPgRow;
 use rauthy_error::{ErrorResponse, ErrorResponseType};

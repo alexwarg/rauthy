@@ -13,7 +13,12 @@ use crate::vault_config::VaultConfig;
 use crate::{ListenScheme, UdsPermissions};
 use chrono::{DateTime, Utc};
 use cryptr::EncKeys;
-use hiqlite::NodeConfig;
+#[cfg(feature = "hiqlite")]
+pub use hiqlite::NodeConfig;
+/// Hiqlite's node config. Uninhabited without the `hiqlite` feature, so an `Option<NodeConfig>`
+/// is always `None`.
+#[cfg(not(feature = "hiqlite"))]
+pub type NodeConfig = std::convert::Infallible;
 use rauthy_common::constants::{CookieMode, DEFAULT_CONFIG_PATH};
 use rauthy_common::logging::LogLevelAccess;
 use rauthy_common::regex::{RE_LINUX_USERNAME, RE_PREFERRED_USERNAME, RE_RESOURCE};
@@ -103,20 +108,23 @@ impl RauthyConfig {
         tx_email: mpsc::Sender<(EMail, EMailCallback)>,
         tx_events: flume::Sender<Event>,
         tx_events_router: flume::Sender<EventRouterMsg>,
-    ) -> Result<(Self, Option<hiqlite::NodeConfig>), Box<dyn Error>> {
+    ) -> Result<(Self, Option<NodeConfig>), Box<dyn Error>> {
         let (vars, node_config) = Box::pin(Vars::load(&path_config, path_secrets)).await;
         vars.validate();
+        #[cfg(feature = "hiqlite")]
         if let Some(node_config) = &node_config
             && let Err(err) = node_config.is_valid()
         {
             panic!("Invalid `[cluster]` config: {err}");
         }
+        #[cfg(feature = "hiqlite")]
         if let Some(node_config) = &node_config
             && vars.user_pictures.storage_type == "file"
             && node_config.nodes.len() > 1
         {
             panic!("You can only use local file storage for User Pictures for a single instance");
         }
+        #[cfg(feature = "hiqlite")]
         if let Some(node_config) = &node_config
             && env::var("MIGRATE_DB_FROM").is_ok()
             && node_config.nodes.len() > 1
@@ -126,15 +134,19 @@ impl RauthyConfig {
                 nodes for the migration and add them again afterwards."
             );
         }
-        let (is_primary_node, is_ha_cluster) = if let Some(c) = &node_config {
-            (c.node_id == 1 || c.nodes.len() == 1, c.nodes.len() > 1)
-        } else {
-            // a single node is always the primary node
-            let is_ha_cluster = vars.cache.ha_cluster();
-            (
-                !is_ha_cluster || vars.cache.primary_node(&vars),
-                is_ha_cluster,
-            )
+        let (is_primary_node, is_ha_cluster) = match &node_config {
+            #[cfg(feature = "hiqlite")]
+            Some(c) => (c.node_id == 1 || c.nodes.len() == 1, c.nodes.len() > 1),
+            #[cfg(not(feature = "hiqlite"))]
+            Some(c) => match *c {},
+            None => {
+                // a single node is always the primary node
+                let is_ha_cluster = vars.cache.ha_cluster();
+                (
+                    !is_ha_cluster || vars.cache.primary_node(&vars),
+                    is_ha_cluster,
+                )
+            }
         };
 
         let listen_scheme = match vars.server.scheme.as_ref() {
@@ -1681,10 +1693,7 @@ Your account has not been compromised and no data was leaked.".into()),
 }
 
 impl Vars {
-    pub async fn load(
-        path_config: &str,
-        path_secrets: String,
-    ) -> (Self, Option<hiqlite::NodeConfig>) {
+    pub async fn load(path_config: &str, path_secrets: String) -> (Self, Option<NodeConfig>) {
         let use_vault_config = env::var("USE_VAULT_CONFIG")
             .unwrap_or_else(|_| "false".to_string())
             .parse::<bool>()
@@ -1719,11 +1728,16 @@ impl Vars {
         Box::pin(Self::parse(slf, config, path_secrets)).await
     }
 
+    // only awaits with the `hiqlite` feature
+    #[cfg_attr(
+        not(feature = "hiqlite"),
+        allow(clippy::unused_async, clippy::unused_async_trait_impl)
+    )]
     async fn parse(
         mut slf: Vars,
         config: String,
         path_secrets: String,
-    ) -> (Self, Option<hiqlite::NodeConfig>) {
+    ) -> (Self, Option<NodeConfig>) {
         // Note: these inner parsers are very verbose, but they allow the upfront memory allocation
         // and memory fragmentation, after the quite big toml has been freed and the config stays
         // in static memory.
@@ -1782,7 +1796,15 @@ impl Vars {
         // after `[database]`: whether hiqlite is started depends on both
         slf.parse_cache(&mut table);
         let node_config = if slf.needs_hiqlite() {
-            Some(slf.parse_hiqlite_config(&mut table, secrets).await)
+            #[cfg(feature = "hiqlite")]
+            {
+                Some(slf.parse_hiqlite_config(&mut table, secrets).await)
+            }
+            #[cfg(not(feature = "hiqlite"))]
+            panic!(
+                "`database.hiqlite = true` and `cache.backend = hiqlite` require Rauthy \
+                to be built with the `hiqlite` feature"
+            );
         } else {
             // Postgres + a cache other than hiqlite: hiqlite is not started, so its `[cluster]`
             // config is not needed. The encryption keys are initialized in
@@ -3503,6 +3525,7 @@ impl Vars {
         t_str(cluster, "cluster", "data_dir", "HQL_DATA_DIR")
     }
 
+    #[cfg(feature = "hiqlite")]
     fn enc_keys(&self) -> cryptr::EncKeys {
         if self.encryption.key_active.is_empty() || self.encryption.keys.is_empty() {
             panic!("Missing `encryption.keys` / `encryption.key_active`");
@@ -3525,6 +3548,7 @@ impl Vars {
         }
     }
 
+    #[cfg(feature = "hiqlite")]
     async fn parse_hiqlite_config(
         &mut self,
         table: &mut toml::Table,
@@ -5357,7 +5381,6 @@ pub struct VarsCredStuff {
 pub struct VarsDatabase {
     pub hiqlite: bool,
     pub health_check_delay: Duration,
-
     pub pg_host: Option<String>,
     pub pg_user: Option<String>,
     pub pg_port: u16,

@@ -1,7 +1,7 @@
 use crate::sleep_schedule_next;
 use chrono::Utc;
-use hiqlite::macros::params;
 use rauthy_common::constants::{IDX_JWK_KID, IDX_JWKS};
+use rauthy_common::hql::params;
 use rauthy_common::is_hiqlite;
 use rauthy_data::cache::Cache;
 use rauthy_data::database::DB;

@@ -1,7 +1,7 @@
 use crate::database::DB;
 use crate::rauthy_config::RauthyConfig;
 use argon2::{Algorithm, Argon2, PasswordHasher, Version};
-use hiqlite::macros::params;
+use rauthy_common::hql::params;
 use rauthy_common::is_hiqlite;
 use rauthy_common::utils::{get_rand, new_store_id};
 use rauthy_error::ErrorResponse;

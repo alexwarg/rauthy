@@ -5,7 +5,11 @@ edition.workspace = true
 authors.workspace = true
 license.workspace = true
 
+[features]
+hiqlite = ["dep:hiqlite", "rauthy-error/hiqlite"]
+
 [dependencies]
+rauthy-derive = { path = "../macros" }
 rauthy-error = { path = "../error" }
 
 actix-web = { workspace = true }
@@ -15,9 +19,11 @@ async-compression = { workspace = true }
 base64 = { workspace = true }
 bincode-next = { workspace = true }
 chrono = { workspace = true }
+cryptr = { workspace = true }
 cidr = { workspace = true }
 flume = { workspace = true }
 gethostname = { workspace = true }
+hiqlite = { workspace = true, optional = true }
 pulldown-cmark = { workspace = true }
 rand = { workspace = true }
 rand_core = { workspace = true }

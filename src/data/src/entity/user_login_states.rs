@@ -1,6 +1,6 @@
 use crate::database::DB;
 use chrono::Utc;
-use hiqlite::macros::{FromRow, params, sql, sql_map};
+use rauthy_common::hql::{FromRow, params, sql, sql_map};
 use rauthy_common::is_hiqlite;
 use rauthy_derive::FromPgRow;
 use rauthy_error::ErrorResponse;

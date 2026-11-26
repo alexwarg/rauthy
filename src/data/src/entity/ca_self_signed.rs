@@ -1,7 +1,7 @@
 use crate::database::DB;
 use crate::rauthy_config::RauthyConfig;
 use cryptr::EncValue;
-use hiqlite::macros::{params, sql};
+use rauthy_common::hql::{params, sql};
 use rauthy_common::is_hiqlite;
 use rauthy_common::utils::{deserialize, serialize};
 use rauthy_error::{ErrorResponse, ErrorResponseType};
@@ -27,8 +27,8 @@ pub struct SelfSignedCA {
     cert: String,
 }
 
-impl From<&mut hiqlite::Row<'_>> for SelfSignedCA {
-    fn from(row: &mut hiqlite::Row) -> Self {
+impl From<&mut rauthy_common::hql::Row<'_>> for SelfSignedCA {
+    fn from(row: &mut rauthy_common::hql::Row) -> Self {
         let bytes: Vec<u8> = row.get("data");
         deserialize(bytes.as_ref()).unwrap()
     }

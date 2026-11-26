@@ -1,5 +1,5 @@
 use chrono::Utc;
-use hiqlite::macros::params;
+use rauthy_common::hql::params;
 use rauthy_common::is_hiqlite;
 use rauthy_data::cache::Cache;
 use rauthy_data::database::DB;
