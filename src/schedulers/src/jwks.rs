@@ -31,7 +31,7 @@ pub async fn jwks_auto_rotate() {
     loop {
         sleep_schedule_next(&schedule).await;
 
-        if !Cache::is_leader() {
+        if !crate::singleton::may_run() {
             debug!(
                 "Running HA mode without being the leader - skipping jwks_auto_rotate scheduler"
             );

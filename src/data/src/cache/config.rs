@@ -47,6 +47,11 @@ pub trait BackendConfig: Debug + Send + Sync {
         false
     }
 
+    /// Whether it can replicate between regions, for `multi_region.region`.
+    fn supports_multi_region(&self) -> bool {
+        false
+    }
+
     /// Whether hiqlite must be started for it.
     fn needs_hiqlite(&self) -> bool {
         false
@@ -64,6 +69,8 @@ pub trait BackendConfig: Debug + Send + Sync {
 
 /// What the backends get at startup from outside their own config.
 pub struct StartCtx<'a> {
+    /// `multi_region.region`
+    pub region: Option<&'a str>,
     /// The data dir: `cluster.data_dir` with hiqlite, `cache.data_dir` without.
     pub data_dir: &'a str,
 }
@@ -188,6 +195,7 @@ mod tests {
         let (config, cache) = parse(name, &src);
         assert_eq!(config.name(), name);
         assert!(config.needs_hiqlite());
+        assert!(!config.supports_multi_region());
         // the backend sections are taken out of `[cache]`
         assert_eq!(cache.keys().collect::<Vec<_>>(), ["data_dir"]);
     }
