@@ -140,8 +140,8 @@ impl RauthyConfig {
             #[cfg(not(feature = "hiqlite"))]
             Some(c) => match *c {},
             None => {
-                // a single node is always the primary node
-                let is_ha_cluster = vars.cache.ha_cluster();
+                // a single node is always the primary node, and multi-region is always HA
+                let is_ha_cluster = vars.multi_region.region.is_some() || vars.cache.ha_cluster();
                 (
                     !is_ha_cluster || vars.cache.primary_node(&vars),
                     is_ha_cluster,
@@ -373,6 +373,7 @@ pub struct Vars {
     pub logging: VarsLogging,
     pub matrix: VarsMatrix,
     pub mfa: VarsMfa,
+    pub multi_region: VarsMultiRegion,
     /// The cache backend, from `cache.backend`, with its config.
     pub cache: Box<dyn BackendConfig>,
     /// `cluster.data_dir` with hiqlite, `cache.data_dir` without.
@@ -731,6 +732,10 @@ impl Default for Vars {
                 admin_force_mfa: true,
                 optional_select_mfa: false,
                 admin_passkey_only: true,
+            },
+            multi_region: VarsMultiRegion {
+                region: None,
+                singleton_start_delay: Duration::from_mins(5),
             },
             cache: crate::cache::default_config(),
             data_dir: "data".to_string(),
@@ -1778,6 +1783,7 @@ impl Vars {
         slf.parse_logging(&mut table);
         slf.parse_matrix(&mut table);
         slf.parse_mfa(&mut table);
+        slf.parse_multi_region(&mut table);
         slf.parse_pam(&mut table);
         slf.parse_pow(&mut table);
         slf.parse_scim(&mut table);
@@ -3910,6 +3916,38 @@ impl Vars {
         check_table_empty(&table, "matrix");
     }
 
+    fn parse_multi_region(&mut self, table: &mut toml::Table) {
+        let mut table = t_table(table, "multi_region");
+
+        if let Some(v) = t_str(&mut table, "multi_region", "region", "MULTI_REGION") {
+            let v = v.trim();
+            if !v.is_empty() {
+                if v.len() > 64
+                    || !v
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.')
+                {
+                    panic!(
+                        "`multi_region.region` must be max 64 characters out of \
+                        [a-zA-Z0-9-_.], got: {v}"
+                    );
+                }
+                self.multi_region.region = Some(v.to_string());
+            }
+        }
+
+        if let Some(v) = t_duration(
+            &mut table,
+            "multi_region",
+            "singleton_start_delay",
+            "MULTI_REGION_SINGLETON_START_DELAY",
+        ) {
+            self.multi_region.singleton_start_delay = v;
+        }
+
+        check_table_empty(&table, "multi_region");
+    }
+
     fn parse_mfa(&mut self, table: &mut toml::Table) {
         let mut table = t_table(table, "mfa");
 
@@ -4936,6 +4974,17 @@ impl Vars {
 
         self.cache.validate(self);
 
+        if self.multi_region.region.is_some()
+            && (self.database.hiqlite || !self.cache.supports_multi_region())
+        {
+            panic!(
+                "`multi_region.region` is only supported for multi-region deployments with \
+                Postgres (`database.hiqlite = false`) and a cache backend that replicates between \
+                regions, not with `cache.backend = {}`",
+                self.cache.name()
+            );
+        }
+
         if self.device_grant.user_code_length > 255 {
             panic!("device_grant.user_code_length must be <=255");
         }
@@ -5781,6 +5830,16 @@ pub struct VarsMfa {
     pub admin_force_mfa: bool,
     pub optional_select_mfa: bool,
     pub admin_passkey_only: bool,
+}
+
+#[derive(Debug)]
+pub struct VarsMultiRegion {
+    /// The name of this regional HA cluster. If set, the region that executes the scheduler
+    /// singleton jobs is managed dynamically via the database.
+    pub region: Option<String>,
+    /// After startup, singleton jobs will neither be claimed nor executed before this delay has
+    /// passed, to give the multi-master replication time to catch up.
+    pub singleton_start_delay: Duration,
 }
 
 #[derive(Debug)]
@@ -7588,6 +7647,51 @@ alg = 'ML-DSA-65'
         );
     }
 
+    fn parse_mr(toml_src: &str) -> Vars {
+        let mut table: toml::Table = toml::from_str(toml_src).unwrap();
+        let mut vars = Vars::default();
+        vars.parse_multi_region(&mut table);
+        vars
+    }
+
+    #[test]
+    fn multi_region_defaults_to_disabled() {
+        let vars = parse_mr("");
+        assert_eq!(vars.multi_region.region, None);
+        assert_eq!(
+            vars.multi_region.singleton_start_delay,
+            Duration::from_mins(5)
+        );
+    }
+
+    #[test]
+    fn multi_region_parses_region_and_delay() {
+        let vars = parse_mr(
+            r"
+[multi_region]
+region = 'eu-central.1'
+singleton_start_delay = '10m'
+",
+        );
+        assert_eq!(vars.multi_region.region.as_deref(), Some("eu-central.1"));
+        assert_eq!(
+            vars.multi_region.singleton_start_delay,
+            Duration::from_mins(10)
+        );
+    }
+
+    #[test]
+    fn multi_region_empty_region_is_disabled() {
+        let vars = parse_mr("[multi_region]\nregion = '  '\n");
+        assert_eq!(vars.multi_region.region, None);
+    }
+
+    #[test]
+    #[should_panic(expected = "`multi_region.region` must be")]
+    fn multi_region_rejects_invalid_region() {
+        parse_mr("[multi_region]\nregion = 'eu 1'\n");
+    }
+
     #[test]
     fn uds_permissions_default_and_parse() {
         let mut vars = Vars::default();
@@ -7674,5 +7778,13 @@ secret_raft = 'x'
         );
         let cluster = root["cluster"].as_table().unwrap();
         assert_eq!(cluster.keys().collect::<Vec<_>>(), ["node_id"]);
+    }
+
+    #[test]
+    #[should_panic(expected = "only supported for multi-region deployments")]
+    fn multi_region_requires_postgres_and_a_multi_region_cache() {
+        let mut vars = Vars::default();
+        vars.multi_region.region = Some("eu-1".to_string());
+        vars.validate();
     }
 }

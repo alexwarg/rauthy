@@ -2813,6 +2813,42 @@ admin_force_mfa = false
 # overwritten by: ADMIN_PASSKEY_ONLY
 #admin_passkey_only = true
 
+[multi_region]
+# Settings for multi-region deployments: multiple regional HA
+# clusters, each with its own regional Postgres, synced via
+# multi-master replication, and a cache backend that replicates
+# between the regions. See the HA docs and the page of the cache
+# backend for the options.
+#
+# Some scheduled jobs have side effects and must only ever run in a
+# single region: JWKS auto-rotation, password expiry reminder
+# E-Mails, the user expiry checker, the app version check, the FIDO
+# MDS updater and the sponsor reminder. Idempotent cleanup jobs are
+# not affected and keep running in each region.
+
+# The name of this regional HA cluster. Only allowed with Postgres
+# and a cache backend that supports multiple regions. If set, the
+# region that runs the singleton jobs is stored in the database and
+# can be moved to another region at runtime without a restart. If no
+# region owns them yet, the first region that has passed its
+# `singleton_start_delay` claims them.
+# Each region needs a unique name out of [a-zA-Z0-9-_.], max 64
+# characters.
+#
+# default: unset (single region)
+# overwritten by: MULTI_REGION
+#region = 'eu-1'
+
+# After startup, a node will neither claim nor execute singleton
+# jobs before this delay has passed. This gives the multi-master
+# replication time to catch up after a regional outage, before a
+# possibly stale owner is acted upon.
+#
+# type: duration
+# default: '5m'
+# overwritten by: MULTI_REGION_SINGLETON_START_DELAY
+#singleton_start_delay = '5m'
+
 [otp]
 # Enable E-Mail or HMAC-based One Time Passwords as 2FA.
 #

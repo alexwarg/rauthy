@@ -198,9 +198,61 @@ Whether the nodes form an HA cluster, and which of them is the primary node, fol
 cache backend's config, see its page. An HA cluster rejects local file storage for user pictures
 and `MIGRATE_DB_FROM`. The primary node runs the one-time work on startup: initializing an empty
 database, seeding the FIDO MDS dataset, and version migrations after an upgrade. Start it first. A
-single node is always the primary node.
+single node is always the primary node. A multi-region
+deployment is always an HA cluster, also in a region with a single node, and only one node across
+all regions is the primary node.
 
 Because this setup does not use Hiqlite at all, Rauthy can also be built without it, with only the
 feature of the cache backend: `cargo build --no-default-features --features jemalloc,cache_be_<backend>`.
 Such a build cannot migrate from Hiqlite (`MIGRATE_DB_FROM=sqlite:...`), see
 [Database Migrations](db_migration.md).
+
+## Multi-Region
+
+A multi-region deployment consists of regional Rauthy clusters, each with its own regional
+Postgres, synced via multi-master replication. It needs a cache backend that supports multiple
+regions; how the regions share or replicate the cache is described on the page of each cache
+backend.
+
+## Multi-Region: Moving the Singleton Jobs
+
+In a multi-region deployment (regional Rauthy clusters with a regional Postgres each, synced via
+multi-master replication), some scheduled jobs must only run in a single region: JWKS
+auto-rotation, password expiry reminders, the user expiry checker, the app version check, the FIDO
+MDS updater and the sponsor reminder. Give each region a unique `multi_region.region`.
+
+If no region owns the singleton jobs yet, the first region whose
+`multi_region.singleton_start_delay` has passed claims them. With a sequential startup, this is the
+region started first. You can move them to any other region afterward, as described below.
+
+The current owner is stored as JSON in the `config` table. Each node checks it every 30 seconds.
+Until an API exists, it is changed with SQL, executed in the region that should take over (in an
+outage: any surviving region). Always increase the `epoch`.
+
+```sql
+-- Inspect the current owner
+SELECT convert_from(data, 'UTF8') AS data FROM config
+WHERE id = 'scheduler_singleton_owner';
+
+-- Move the singleton jobs to region `us-1`
+-- (use `NULL` instead of 'us-1' to pause them in all regions)
+UPDATE config
+SET data = convert_to(jsonb_build_object(
+        'region', 'us-1',
+        'epoch', (convert_from(data, 'UTF8')::jsonb ->> 'epoch')::bigint + 1,
+        'changed_at', extract(epoch FROM now())::bigint,
+        'changed_by', 'manual failover by <your name>'
+    )::text, 'UTF8')
+WHERE id = 'scheduler_singleton_owner';
+```
+
+Within replication lag plus 30 seconds, the old region stops and the new one starts. Check the logs:
+the nodes of the old region log `This region stopped executing the scheduler singleton jobs`, and
+the nodes of the new one `This region now executes the scheduler singleton jobs`. For
+a short time, both regions may run the jobs, which is harmless in practice: reminder E-Mails and the
+sponsor reminder are de-duplicated via the database, and the other jobs are idempotent, apart from
+possibly one additional backchannel logout or app version notification.
+
+A region coming back from an outage does not execute singleton jobs before
+`multi_region.singleton_start_delay` (default `5m`) has passed, so its database can catch up with
+the owner change first. Make sure this delay is longer than your replication needs to catch up.

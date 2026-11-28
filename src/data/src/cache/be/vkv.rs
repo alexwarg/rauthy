@@ -311,6 +311,10 @@ impl BackendConfig for VkvConfig {
             && self.region_members().map(|n| n.raft_id).min() == Some(me.raft_id)
     }
 
+    fn supports_multi_region(&self) -> bool {
+        true
+    }
+
     fn validate(&self, vars: &Vars) {
         if vars.database.hiqlite {
             panic!(
@@ -326,10 +330,14 @@ impl BackendConfig for VkvConfig {
             );
         }
         if self.mm() {
-            panic!(
-                "more than one region in `cache.vkv.nodes` (multi-master between regions) needs \
-                multi-region support, which this build does not have yet"
-            );
+            let region = self.me().map(|me| me.region.as_str());
+            if vars.multi_region.region.as_deref() != region {
+                panic!(
+                    "more than one region in `cache.vkv.nodes` (multi-master between regions) \
+                    requires `multi_region.region` = `{}`, the region of this node's entry",
+                    region.unwrap_or_default()
+                );
+            }
         }
     }
 
@@ -339,7 +347,7 @@ impl BackendConfig for VkvConfig {
     ) -> BoxFuture<'a, Result<CacheClient, ErrorResponse>> {
         Box::pin(async move {
             info!("Using the embedded vkv cache backend");
-            let cluster_id = "rauthy";
+            let cluster_id = ctx.region.unwrap_or("rauthy");
             let cache = Backend::new(self, cluster_id, ctx.data_dir).await?;
             let node = cache.node().clone();
             // Raft hands over the leadership, and a snapshot is saved if configured
@@ -847,6 +855,7 @@ mod tests {
         assert_eq!(c.name(), "vkv");
         assert!(!c.ha_cluster() && !c.raft() && !c.mm());
         assert!(c.primary_node(&Vars::default()));
+        assert!(c.supports_multi_region());
     }
 
     #[test]
@@ -985,12 +994,23 @@ nodes = [
     }
 
     #[test]
-    #[should_panic(expected = "needs multi-region support")]
-    fn config_mm_needs_multi_region() {
+    #[should_panic(expected = "requires `multi_region.region` = `eu`")]
+    fn config_mm_needs_region() {
         let c =
             parse("node_id = 'n0'\nprivate_key = 'k'\nnodes = ['eu 1 n0 h0 pk', 'us 1 n1 h1 pk']");
         let mut vars = Vars::default();
         vars.database.hiqlite = false;
+        c.validate(&vars);
+    }
+
+    #[test]
+    #[should_panic(expected = "requires `multi_region.region` = `eu`")]
+    fn config_mm_needs_its_own_region() {
+        let c =
+            parse("node_id = 'n0'\nprivate_key = 'k'\nnodes = ['eu 1 n0 h0 pk', 'us 1 n1 h1 pk']");
+        let mut vars = Vars::default();
+        vars.database.hiqlite = false;
+        vars.multi_region.region = Some("us".to_string());
         c.validate(&vars);
     }
 
