@@ -328,6 +328,7 @@ pub struct Vars {
     pub logging: VarsLogging,
     pub matrix: VarsMatrix,
     pub mfa: VarsMfa,
+    pub multi_region: VarsMultiRegion,
     pub cluster_redis: VarsClusterRedis,
     pub otp: VarsOtp,
     pub pam: VarsPam,
@@ -683,6 +684,10 @@ impl Default for Vars {
                 admin_force_mfa: true,
                 optional_select_mfa: false,
                 admin_passkey_only: true,
+            },
+            multi_region: VarsMultiRegion {
+                region: None,
+                singleton_start_delay: Duration::from_mins(5),
             },
             cluster_redis: VarsClusterRedis {
                 ha_cluster: true,
@@ -1725,6 +1730,7 @@ impl Vars {
         slf.parse_logging(&mut table);
         slf.parse_matrix(&mut table);
         slf.parse_mfa(&mut table);
+        slf.parse_multi_region(&mut table);
         slf.parse_pam(&mut table);
         slf.parse_pow(&mut table);
         slf.parse_scim(&mut table);
@@ -3800,6 +3806,38 @@ impl Vars {
         check_table_empty(&table, "matrix");
     }
 
+    fn parse_multi_region(&mut self, table: &mut toml::Table) {
+        let mut table = t_table(table, "multi_region");
+
+        if let Some(v) = t_str(&mut table, "multi_region", "region", "MULTI_REGION") {
+            let v = v.trim();
+            if !v.is_empty() {
+                if v.len() > 64
+                    || !v
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.')
+                {
+                    panic!(
+                        "`multi_region.region` must be max 64 characters out of \
+                        [a-zA-Z0-9-_.], got: {v}"
+                    );
+                }
+                self.multi_region.region = Some(v.to_string());
+            }
+        }
+
+        if let Some(v) = t_duration(
+            &mut table,
+            "multi_region",
+            "singleton_start_delay",
+            "MULTI_REGION_SINGLETON_START_DELAY",
+        ) {
+            self.multi_region.singleton_start_delay = v;
+        }
+
+        check_table_empty(&table, "multi_region");
+    }
+
     fn parse_mfa(&mut self, table: &mut toml::Table) {
         let mut table = t_table(table, "mfa");
 
@@ -4817,6 +4855,18 @@ impl Vars {
             panic!("Database set to Postgres but missing `database.pg_*` config");
         }
 
+        // Before the check below: in a single-node region, it would ask for `primary_node = true`
+        // instead, but only one node across all regions is the primary node.
+        if !self.needs_hiqlite()
+            && self.multi_region.region.is_some()
+            && !self.cluster_redis.ha_cluster
+        {
+            panic!(
+                "`multi_region.region` requires `cluster.redis.ha_cluster = true` on every node, \
+                also in a region with a single node"
+            );
+        }
+
         if !self.needs_hiqlite()
             && !self.cluster_redis.ha_cluster
             && !self.cluster_redis.primary_node
@@ -4837,6 +4887,15 @@ impl Vars {
             && self.database.redis_url.is_none()
         {
             panic!("`database.cache_backend = redis` requires `database.redis_url`");
+        }
+
+        if self.multi_region.region.is_some()
+            && (self.database.hiqlite || self.database.cache_backend != CacheBackendType::Redis)
+        {
+            panic!(
+                "`multi_region.region` is only supported for multi-region deployments with \
+                Postgres (`database.hiqlite = false`) and Redis (`database.cache_backend = redis`)"
+            );
         }
 
         if self.device_grant.user_code_length > 255 {
@@ -5662,6 +5721,16 @@ pub struct VarsMfa {
 pub struct VarsClusterRedis {
     pub ha_cluster: bool,
     pub primary_node: bool,
+}
+
+#[derive(Debug)]
+pub struct VarsMultiRegion {
+    /// The name of this regional HA cluster. If set, the region that executes the scheduler
+    /// singleton jobs is managed dynamically via the database.
+    pub region: Option<String>,
+    /// After startup, singleton jobs will neither be claimed nor executed before this delay has
+    /// passed, to give the multi-master replication time to catch up.
+    pub singleton_start_delay: Duration,
 }
 
 #[derive(Debug)]
@@ -7230,6 +7299,51 @@ default_scopes = ['profile']
         vars.validate();
     }
 
+    fn parse_mr(toml_src: &str) -> Vars {
+        let mut table: toml::Table = toml::from_str(toml_src).unwrap();
+        let mut vars = Vars::default();
+        vars.parse_multi_region(&mut table);
+        vars
+    }
+
+    #[test]
+    fn multi_region_defaults_to_disabled() {
+        let vars = parse_mr("");
+        assert_eq!(vars.multi_region.region, None);
+        assert_eq!(
+            vars.multi_region.singleton_start_delay,
+            Duration::from_mins(5)
+        );
+    }
+
+    #[test]
+    fn multi_region_parses_region_and_delay() {
+        let vars = parse_mr(
+            r"
+[multi_region]
+region = 'eu-central.1'
+singleton_start_delay = '10m'
+",
+        );
+        assert_eq!(vars.multi_region.region.as_deref(), Some("eu-central.1"));
+        assert_eq!(
+            vars.multi_region.singleton_start_delay,
+            Duration::from_mins(10)
+        );
+    }
+
+    #[test]
+    fn multi_region_empty_region_is_disabled() {
+        let vars = parse_mr("[multi_region]\nregion = '  '\n");
+        assert_eq!(vars.multi_region.region, None);
+    }
+
+    #[test]
+    #[should_panic(expected = "`multi_region.region` must be")]
+    fn multi_region_rejects_invalid_region() {
+        parse_mr("[multi_region]\nregion = 'eu 1'\n");
+    }
+
     fn parse_cr(toml_src: &str) -> (Vars, String) {
         let mut table: toml::Table = toml::from_str(toml_src).unwrap();
         let mut vars = Vars::default();
@@ -7289,6 +7403,30 @@ is_primary_node = true
         vars.database.pg_password = Some("secret".to_string());
         vars.database.cache_backend = CacheBackendType::Redis;
         vars.cluster_redis.ha_cluster = false;
+        vars.validate();
+    }
+
+    #[test]
+    #[should_panic(expected = "only supported for multi-region deployments")]
+    fn multi_region_requires_postgres_and_redis() {
+        let mut vars = Vars::default();
+        vars.multi_region.region = Some("eu-1".to_string());
+        vars.validate();
+    }
+
+    #[test]
+    #[should_panic(expected = "`multi_region.region` requires `cluster.redis.ha_cluster = true`")]
+    fn multi_region_requires_ha_cluster() {
+        let mut vars = Vars::default();
+        vars.database.hiqlite = false;
+        vars.database.pg_host = Some("localhost".to_string());
+        vars.database.pg_user = Some("rauthy".to_string());
+        vars.database.pg_password = Some("secret".to_string());
+        vars.database.cache_backend = CacheBackendType::Redis;
+        vars.cluster_redis.ha_cluster = false;
+        // a single-node primary region would pass the `primary_node` check
+        vars.cluster_redis.primary_node = true;
+        vars.multi_region.region = Some("eu-1".to_string());
         vars.validate();
     }
 }

@@ -186,10 +186,144 @@ data_dir = '/var/lib/rauthy'
 
 [cluster.redis]
 ha_cluster = true
-# `true` on exactly one node. Start it first.
+# `true` on exactly one node, across all regions. Start it first.
 primary_node = false
 ```
 
 The primary node runs the one-time work on startup: initializing an empty database, seeding the
 FIDO MDS dataset, and version migrations after an upgrade. A single node (`ha_cluster = false`)
-must be the primary node.
+must be the primary node. In a multi-region deployment, set `ha_cluster = true` on every node, also
+in a region with a single node: all regions share the same data, and only one node across all
+regions is the primary node.
+
+## Multi-Region: Redis / Valkey
+
+A multi-region deployment needs the Redis cache backend, which requires Rauthy to be built with the
+`redis` feature (`cargo build --features redis`). All nodes of a region use the same Redis. Across
+the regions, there are three options:
+
+- **Redis Enterprise Active-Active:** each region has its own Redis, and Redis Enterprise syncs them
+  in both directions.
+- **A single Redis for all regions:** the simplest setup, but suboptimal: the regions are no longer
+  independent of each other.
+- **Valkey multi-master replication:** each region has its own Valkey, synced via the experimental
+  multi-master replication of Valkey. It is not part of an official Valkey release yet.
+
+### Redis Enterprise Active-Active
+
+With an [Active-Active database](https://redis.io/docs/latest/operate/rs/databases/active-active/)
+(Redis Software or Redis Cloud), each region has its own instance of the database, and Redis
+Enterprise replicates all writes to the other regions. Rauthy has not been tested with it yet.
+
+- It needs Redis 8.4+, for `SET … IFEQ` and `DELEX … IFEQ`, used by the leader election.
+- All commands Rauthy uses are supported in Active-Active databases, including setting TTLs.
+- When two regions write the same key at the same time, the last write wins by wall-clock time.
+  Counters (`INCRBY`) add up the increments of all regions.
+- The default eviction policy of Active-Active databases is `noeviction`, and an instance that runs
+  out of memory stops serving requests. Configure an eviction policy, or give it enough memory.
+- Active-Active databases do not support multi-key commands across hash slots. Rauthy clears a
+  cache with multi-key `DEL` commands, so use a database with a single shard.
+
+### A single Redis for all regions
+
+All nodes of all regions can use the same Redis (or Valkey). Each operation is atomic for all
+regions, nothing depends on a replication lag, and the live event stream shows the events of all
+regions. Each region still elects its own leader, because the lease key contains the region.
+
+This is suboptimal, because the regions lose their independence: each cache access from the other
+regions crosses the network between the regions, which adds latency to most requests. And a region
+that cannot reach this Redis loses its cache and its leader, and with them most of its functions,
+even though its Postgres still works. Use it when a simple setup matters more than surviving a
+network partition between the regions.
+
+### Valkey multi-master replication (experimental)
+
+Valkey can sync multiple masters with an active-replica multi-master replication
+(`active-replica yes` + `multi-master yes`). This is experimental and not part of an official Valkey
+release yet, so only use it for testing until it has been released.
+
+This replication does not forward all commands. Commands it skips are logged by Valkey, either as
+`Skipping upstream RREPLAY forwarding for command '<CMD>': command is explicitly unsupported in replay`,
+or with `command has no key metadata` for commands without a key.
+
+Tested with two masters of a Valkey development build:
+
+- **Replicated:** `SET` (including `EX`, `PX`, `PXAT`, `NX`, `KEEPTTL`, `IFEQ`), `GETDEL`, `DEL`,
+  `DELEX … IFEQ` (as `DEL`), `INCR`, `INCRBY`, `HSET`, `RPUSH`, `ZADD`, `ZREMRANGEBYRANK`,
+  `ZREMRANGEBYSCORE`, `MULTI` / `EXEC`, and the writes made inside `EVAL` scripts
+- **Not replicated:** `EXPIRE`, `PEXPIRE`, `EXPIREAT`, `PEXPIREAT`, `PERSIST`, `XADD` (Streams),
+  `PUBLISH` (Pub/Sub), `FUNCTION`, `SCRIPT LOAD`
+
+Keys with a TTL are replicated with an absolute expiry time and expire on each server on its own.
+The Rauthy cache only uses replicated commands: TTLs are always set with the write (`SET … EX`).
+
+### Behavior Across Regions
+
+With a regional Redis per region, operations are atomic within a region only. A single-use value,
+like an authorization code, is deleted in all regions with `GETDEL`, but within the replication lag,
+it could still be redeemed once more in another region. Route each client's login flow to a single
+region to avoid this.
+
+With the Redis cache backend, the leader of each region (which runs the scheduled cleanup jobs, and
+the singleton jobs in the owning region) is elected via a lease on `<redis_prefix>_leader:<region>`,
+using `SET … NX / IFEQ` and `DELEX … IFEQ`. This requires Valkey 9.2+ or Redis 8.4+. After a leader
+shuts down, another node of the region takes over within about 5 seconds; after a crash, within
+about 20 seconds.
+
+With the Redis cache backend, Rauthy distributes its events between the nodes via a Redis Stream
+(`<redis_prefix>_events`, capped at about 10,000 entries). Whether the live event stream in the
+Admin UI (`/events/stream`) shows events from other regions depends on the setup:
+
+- **Redis Enterprise Active-Active** replicates Streams and merges the entries of all regions.
+  Reading the stream may skip entries that another region wrote at the same time, so the live event
+  stream shows events from other regions, but not reliably all of them.
+- **A single Redis** has one stream for all regions. The live event stream shows the events of all
+  regions.
+- **Valkey multi-master** does not replicate Streams. The live event stream only shows events from
+  the own region.
+
+The event history, which is read from the database, and the event notifications (E-Mail, Matrix,
+Slack) cover all regions in each setup.
+
+## Multi-Region: Moving the Singleton Jobs
+
+In a multi-region deployment (regional Rauthy clusters with a regional Postgres each, synced via
+multi-master replication), some scheduled jobs must only run in a single region: JWKS
+auto-rotation, password expiry reminders, the user expiry checker, the app version check, the FIDO
+MDS updater and the sponsor reminder. Give each region a unique `multi_region.region`.
+
+If no region owns the singleton jobs yet, the first region whose
+`multi_region.singleton_start_delay` has passed claims them. With a sequential startup, this is the
+region started first. You can move them to any other region afterward, as described below.
+
+The current owner is stored as JSON in the `config` table. Each node checks it every 30 seconds.
+Until an API exists, it is changed with SQL, executed in the region that should take over (in an
+outage: any surviving region). Always increase the `epoch`.
+
+```sql
+-- Inspect the current owner
+SELECT convert_from(data, 'UTF8') AS data FROM config
+WHERE id = 'scheduler_singleton_owner';
+
+-- Move the singleton jobs to region `us-1`
+-- (use `NULL` instead of 'us-1' to pause them in all regions)
+UPDATE config
+SET data = convert_to(jsonb_build_object(
+        'region', 'us-1',
+        'epoch', (convert_from(data, 'UTF8')::jsonb ->> 'epoch')::bigint + 1,
+        'changed_at', extract(epoch FROM now())::bigint,
+        'changed_by', 'manual failover by <your name>'
+    )::text, 'UTF8')
+WHERE id = 'scheduler_singleton_owner';
+```
+
+Within replication lag plus 30 seconds, the old region stops and the new one starts. Check the logs:
+the nodes of the old region log `This region stopped executing the scheduler singleton jobs`, and
+the nodes of the new one `This region now executes the scheduler singleton jobs`. For
+a short time, both regions may run the jobs, which is harmless in practice: reminder E-Mails and the
+sponsor reminder are de-duplicated via the database, and the other jobs are idempotent, apart from
+possibly one additional backchannel logout or app version notification.
+
+A region coming back from an outage does not execute singleton jobs before
+`multi_region.singleton_start_delay` (default `5m`) has passed, so its database can catch up with
+the owner change first. Make sure this delay is longer than your replication needs to catch up.

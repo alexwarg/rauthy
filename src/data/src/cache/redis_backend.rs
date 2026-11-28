@@ -1,6 +1,47 @@
 //! Valkey cache backend (Valkey 9.2+, or Redis 8.4+, which is not tested). Uses the Redis protocol
 //! and client, hence the name.
 //!
+//! # Multi-region
+//!
+//! In multi-region deployments, the regions use either a single Redis together, or a regional
+//! Redis each, synced via Redis Enterprise Active-Active or via the experimental Valkey
+//! active-replica multi-master replication (`active-replica yes` + `multi-master yes`, not part
+//! of an official Valkey release yet). The rules below follow from the Valkey replication, which
+//! is the most restrictive of these.
+//!
+//! The Valkey replication forwards (replays) only a subset of the commands to the other masters.
+//! Skipped commands are executed locally only and logged on the server, either as explicitly
+//! unsupported (`Skipping upstream RREPLAY forwarding for command '<CMD>': command is explicitly
+//! unsupported in replay`) or because they name no key (`… command has no key metadata`).
+//!
+//! Tested with two masters of a Valkey development build on 2026-11-18:
+//!
+//! | Replicated                                                   | NOT replicated              |
+//! |--------------------------------------------------------------|-----------------------------|
+//! | `SET` incl. `EX` / `PX` / `PXAT` / `NX` / `KEEPTTL`          | `EXPIRE`, `PEXPIRE`,        |
+//! | `GETDEL` (propagated as `DEL`), `DEL`                        | `EXPIREAT`, `PEXPIREAT`     |
+//! | `INCR` / `INCRBY`                                            | `PERSIST`                   |
+//! | `HSET`, `RPUSH`                                              | `XADD` (Streams)            |
+//! | `ZADD`, `ZREMRANGEBYRANK`, `ZREMRANGEBYSCORE`                | `PUBLISH` (Pub/Sub)         |
+//! | `MULTI` / `EXEC` (all contained commands)                    | `FUNCTION`, `SCRIPT LOAD`   |
+//! | `EVAL`: the writes it makes, e.g. `SET … PX`, `DEL`          | (no key: never forwarded)   |
+//! | `SET … IFEQ`, `DELEX … IFEQ` (8.1+ / 9.2+), as `DEL`         |                             |
+//!
+//! Rules for code using Redis:
+//! - Set a TTL only as part of the write (`SET … EX/PX/PXAT`). Never set or remove it
+//!   afterward: Valkey propagates `EXPIRE`, `PEXPIRE`, `EXPIREAT` and `GETEX … EX` as
+//!   `PEXPIREAT`, which is not replicated, so other regions would keep the key forever.
+//! - Lua scripts are replicated by their effects only, so each write inside a script follows the
+//!   rules above (`PEXPIRE` in a script is not replicated either). Use `EVAL` or redis-rs' `Script`
+//!   (falls back from `EVALSHA` to `EVAL`), never bare `EVALSHA` / `FCALL`: the script cache and
+//!   functions exist only on the server where they were loaded.
+//! - No Streams and no Pub/Sub for anything other regions must see. Use sorted sets (`ZADD`) and
+//!   trim them with `ZREMRANGEBYRANK` / `ZREMRANGEBYSCORE` instead of a TTL.
+//! - Atomicity is per region only. `SET NX`, `INCRBY` and `GETDEL` are atomic on the local master;
+//!   two regions can both succeed within the replication lag. Concurrent writes to the same key
+//!   converge to one value, but which one wins is not defined. Prefer keys written by a single
+//!   region only, e.g. with the region in the key.
+//!
 //! # Events
 //!
 //! [`RedisCache::notify`] / [`RedisCache::listen`] replace hiqlite's notify / listen with a Redis
@@ -9,10 +50,20 @@
 //! continues at the last ID it has seen, so nothing is lost as long as the stream (capped at
 //! [`EVENTS_MAXLEN`] entries) still holds it.
 //!
+//! In multi-region deployments, whether other regions see the stream depends on the replication:
+//! - Valkey active-replica multi-master does not replicate `XADD`. Each region keeps its own stream
+//!   under the same key without conflicts, and the events stay in their region.
+//! - Redis Enterprise Active-Active replicates streams and merges the entries of all regions. An
+//!   `XREAD` from the last seen ID may skip entries that another region wrote concurrently, so
+//!   the events of other regions arrive, but not reliably all of them.
+//!
+//! Either way, only the live event stream depends on this. Event notifications are sent by the
+//! node that created the event, and the event history is read from the database.
+//!
 //! # Leader election
 //!
 //! [`RedisCache::is_leader`] replaces hiqlite's Raft leader with a lease on
-//! `{prefix}_leader`, using only atomic single commands:
+//! `{prefix}_leader[:{region}]`, using only atomic single commands:
 //!
 //! - take every [`LEADER_RENEW`]: `SET key me NX PX ttl`
 //! - renew every [`LEADER_RENEW`]: `SET key me IFEQ me PX ttl`, or re-create a missing lease (e.g.
@@ -22,6 +73,8 @@
 //! `SET … IFEQ` needs Valkey 8.1+, `DELEX … IFEQ` Valkey 9.2+. Redis has both since 8.4.
 //! [`RedisCache::new`] checks that the server supports them.
 //!
+//! With `multi_region.region` set, each region has its own lease key, so the regions never
+//! compete, even though the key is replicated.
 
 use super::{ClusterBus, DecodeValue, EncodeValue, KVCache};
 use crate::database::Cache;
@@ -52,7 +105,7 @@ const EVENTS_BLOCK: Duration = Duration::from_secs(5);
 const EVENTS_BACKOFF_MIN: Duration = Duration::from_millis(100);
 const EVENTS_BACKOFF_MAX: Duration = Duration::from_secs(5);
 
-/// Leader lease key, appended to the prefix.
+/// Leader lease key, appended to the prefix, plus `:{region}` in multi-region mode.
 const LEADER_KEY: &str = "_leader";
 /// The lease expires this long after the last renewal.
 pub const LEADER_TTL: Duration = Duration::from_secs(15);
@@ -183,7 +236,13 @@ pub struct RedisCache {
 impl RedisCache {
     /// Connects to `url` and starts the events reader and the leader lease task. Fails if the
     /// server lacks the conditional commands of Valkey 9.2+ / Redis 8.4+.
-    pub async fn new(url: &str, prefix: String) -> Result<Self, ErrorResponse> {
+    ///
+    /// `region` scopes the leader lease in multi-region deployments.
+    pub async fn new(
+        url: &str,
+        prefix: String,
+        region: Option<&str>,
+    ) -> Result<Self, ErrorResponse> {
         info!("Connecting to Redis cache backend...");
 
         let client = redis::Client::open(url).map_err(|e| {
@@ -219,7 +278,10 @@ impl RedisCache {
         let (tx, events_rx) = flume::unbounded();
         tokio::spawn(events_reader(client, events_key, last_id, tx));
 
-        let leader_key = format!("{prefix}{LEADER_KEY}");
+        let leader_key = match region {
+            Some(region) => format!("{prefix}{LEADER_KEY}:{region}"),
+            None => format!("{prefix}{LEADER_KEY}"),
+        };
         let leader_node_id = leader_node_id();
         let leader = Arc::new(LeaderState::default());
         let leader_task = tokio::spawn(leader_lease(
@@ -820,7 +882,7 @@ mod tests {
             assert!(matches(pattern, &key(cache.redis_code(), "x")));
             assert!(matches(pattern, &counter_key(cache.redis_code(), "x")));
         }
-        for internal in [super::EVENTS_KEY, super::LEADER_KEY, "_probe"] {
+        for internal in [super::EVENTS_KEY, super::LEADER_KEY, "_leader:eu", "_probe"] {
             assert!(!matches(pattern, &format!("rauthy:{internal}")));
         }
         assert!(!matches(pattern, "other:apv:x"));
@@ -896,7 +958,7 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let redis = RedisCache::new(&url, format!("rauthy-test-{nanos}:"))
+        let redis = RedisCache::new(&url, format!("rauthy-test-{nanos}:"), None)
             .await
             .unwrap();
         let cache = Cache::IpBlacklist;
@@ -938,7 +1000,7 @@ mod tests {
             .unwrap()
             .as_nanos();
         let prefix = format!("rauthy-test-{nanos}:");
-        let redis = RedisCache::new(&url, prefix.clone()).await.unwrap();
+        let redis = RedisCache::new(&url, prefix.clone(), None).await.unwrap();
 
         // `Event::new` instead of a typed constructor, which would read the (uninitialized) config
         let evt = |id: i64| {
@@ -1004,5 +1066,115 @@ mod tests {
         let _: () = redis::AsyncCommands::del(&mut conn, format!("{prefix}_events"))
             .await
             .unwrap();
+    }
+
+    /// Run against a test Redis / Valkey:
+    /// `REDIS_TEST_URL=redis://localhost:6379 cargo test -p rauthy-data --features redis -- --ignored`
+    #[tokio::test]
+    #[ignore = "needs a Redis / Valkey via REDIS_TEST_URL"]
+    async fn leader_lease_single_holder() {
+        use super::{LEADER_RENEW, RedisCache};
+        use crate::cache::ClusterBus;
+        use std::time::Duration;
+
+        let url = std::env::var("REDIS_TEST_URL").expect("REDIS_TEST_URL must be set");
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let prefix = format!("rauthy-test-{nanos}:");
+        let a = RedisCache::new(&url, prefix.clone(), Some("r1"))
+            .await
+            .unwrap();
+        let b = RedisCache::new(&url, prefix.clone(), Some("r1"))
+            .await
+            .unwrap();
+        // another region competes for its own lease only
+        let c = RedisCache::new(&url, prefix.clone(), Some("r2"))
+            .await
+            .unwrap();
+
+        // a missing lease is taken on the next tick
+        let takeover = LEADER_RENEW + Duration::from_millis(500);
+        tokio::time::sleep(takeover).await;
+        assert!(
+            a.is_leader().await ^ b.is_leader().await,
+            "exactly one leader per region"
+        );
+        assert!(c.is_leader().await, "the other region has its own leader");
+
+        // A vanished lease (e.g. evicted) is re-created by the holder or taken by the other
+        // node, whichever ticks first, never by both.
+        let mut conn = a.conn.clone();
+        let key = format!("{prefix}_leader:r1");
+        let _: () = redis::AsyncCommands::del(&mut conn, &key).await.unwrap();
+        for _ in 0..4 {
+            tokio::time::sleep(LEADER_RENEW / 2).await;
+            assert!(
+                !(a.is_leader().await && b.is_leader().await),
+                "never two leaders"
+            );
+        }
+        assert!(
+            a.is_leader().await ^ b.is_leader().await,
+            "exactly one leader after the lease vanished"
+        );
+        let holder: Option<String> = redis::AsyncCommands::get(&mut conn, &key).await.unwrap();
+        assert!(holder.is_some(), "the lease was re-created");
+
+        // the lease of another node is never overwritten: the holder steps down
+        let _: () = redis::cmd("SET")
+            .arg(&key)
+            .arg("foreign")
+            .arg("PX")
+            .arg(60_000)
+            .query_async(&mut conn)
+            .await
+            .unwrap();
+        tokio::time::sleep(LEADER_RENEW + Duration::from_millis(500)).await;
+        assert!(
+            !a.is_leader().await && !b.is_leader().await,
+            "nobody leads on a foreign lease"
+        );
+        let holder: Option<String> = redis::AsyncCommands::get(&mut conn, &key).await.unwrap();
+        assert_eq!(
+            holder.as_deref(),
+            Some("foreign"),
+            "the foreign lease is untouched"
+        );
+
+        // once it is gone, one node takes over on its next tick
+        let _: () = redis::AsyncCommands::del(&mut conn, &key).await.unwrap();
+        tokio::time::sleep(takeover).await;
+        assert!(
+            a.is_leader().await ^ b.is_leader().await,
+            "exactly one leader again"
+        );
+
+        // a graceful release hands over on the next tick
+        let (leader, other) = if a.is_leader().await {
+            (&a, &b)
+        } else {
+            (&b, &a)
+        };
+        leader.release_leader().await.unwrap();
+        assert!(!leader.is_leader().await);
+        tokio::time::sleep(takeover).await;
+        assert!(
+            other.is_leader().await,
+            "the other node took over after the release"
+        );
+        assert!(
+            !leader.is_leader().await,
+            "a released node never takes the lease again"
+        );
+
+        for key in [
+            key,
+            format!("{prefix}_leader:r2"),
+            format!("{prefix}_events"),
+        ] {
+            let _: () = redis::AsyncCommands::del(&mut conn, key).await.unwrap();
+        }
     }
 }

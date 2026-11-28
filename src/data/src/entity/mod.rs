@@ -49,6 +49,7 @@ pub mod pwd_exp_mails;
 pub mod refresh_tokens;
 pub mod refresh_tokens_devices;
 pub mod roles;
+pub mod scheduler_singleton;
 pub mod scim_types;
 pub mod scopes;
 pub mod sessions;

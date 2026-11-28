@@ -1,5 +1,4 @@
 use rauthy_common::constants::RAUTHY_VERSION;
-use rauthy_data::database::DB;
 use rauthy_data::entity::app_version::LatestAppVersion;
 use rauthy_data::events::event::Event;
 use rauthy_data::rauthy_config::RauthyConfig;
@@ -31,7 +30,7 @@ pub async fn app_version_check() {
 }
 
 async fn check_app_version(last_version_notification: &mut Option<Version>) {
-    if !DB::is_leader().await {
+    if !crate::singleton::may_run().await {
         debug!("Running HA mode without being the leader - skipping app_version_check scheduler");
         return;
     }

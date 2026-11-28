@@ -1,5 +1,4 @@
 use chrono::Utc;
-use rauthy_data::database::DB;
 use rauthy_data::entity::clients_scim::ClientScim;
 use rauthy_data::entity::pam::authorized_keys::AuthorizedKey;
 use rauthy_data::entity::pam::users::PamUser;
@@ -27,7 +26,7 @@ pub async fn user_expiry_checker() {
     loop {
         interval.tick().await;
 
-        if !DB::is_leader().await {
+        if !crate::singleton::may_run().await {
             debug!(
                 "Running HA mode without being the leader - skipping user_expiry_checker scheduler"
             );

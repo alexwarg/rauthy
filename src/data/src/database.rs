@@ -136,7 +136,8 @@ impl DB {
                     .expect("checked by `Vars::validate()`");
                 let prefix = rauthy_config.vars.database.redis_prefix.clone();
 
-                let redis_cache = RedisCache::new(redis_url, prefix).await?;
+                let region = rauthy_config.vars.multi_region.region.as_deref();
+                let redis_cache = RedisCache::new(redis_url, prefix, region).await?;
                 CacheClient::Redis(Box::new(redis_cache))
             }
             // rejected by `Vars::validate()` already

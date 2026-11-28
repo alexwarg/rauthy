@@ -20,7 +20,7 @@ pub async fn password_expiry_checker() {
     loop {
         interval.tick().await;
 
-        if !DB::is_leader().await {
+        if !crate::singleton::may_run().await {
             debug!(
                 "Running HA mode without being the leader - skipping password_expiry_checker scheduler"
             );

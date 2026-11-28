@@ -891,12 +891,14 @@ backup_keep_for_local = '3d'
 
 # `true` if multiple Rauthy nodes share the same Postgres + Redis.
 # Rejects local file storage for user pictures and `MIGRATE_DB_FROM`.
+# In multi-region deployments, set it to `true` on every node, also
+# in a region with a single node.
 #
 # default: true
 # overwritten by: REDIS_HA_CLUSTER
 #ha_cluster = true
 
-# Exactly one node must have `primary_node = true`.
+# Exactly one node, across all regions, must have `primary_node = true`.
 # It runs the one-time work on startup: initializing an empty database
 # (admin password, JWKs, bootstrap data), seeding the FIDO MDS dataset,
 # and version migrations after an upgrade. Start the primary node first.
@@ -2655,6 +2657,42 @@ admin_force_mfa = true
 # default: true
 # overwritten by: ADMIN_PASSKEY_ONLY
 #admin_passkey_only = true
+
+[multi_region]
+# Settings for multi-region deployments: multiple regional HA
+# clusters, each with its own regional Postgres, synced via
+# multi-master replication. For the cache, the regions use either
+# a regional Redis each, synced via Redis Enterprise Active-Active
+# or the experimental Valkey multi-master replication, or a single
+# Redis together. See the HA docs for the differences.
+#
+# Some scheduled jobs have side effects and must only ever run in a
+# single region: JWKS auto-rotation, password expiry reminder
+# E-Mails, the user expiry checker, the app version check, the FIDO
+# MDS updater and the sponsor reminder. Idempotent cleanup jobs are
+# not affected and keep running in each region.
+
+# The name of this regional HA cluster. Only allowed with Postgres +
+# Redis. If set, the region that runs the singleton jobs is stored
+# in the database and can be moved to another region at runtime
+# without a restart. If no region owns them yet, the first region
+# that has passed its `singleton_start_delay` claims them.
+# Each region needs a unique name out of [a-zA-Z0-9-_.], max 64
+# characters.
+#
+# default: unset (single region)
+# overwritten by: MULTI_REGION
+#region = 'eu-1'
+
+# After startup, a node will neither claim nor execute singleton
+# jobs before this delay has passed. This gives the multi-master
+# replication time to catch up after a regional outage, before a
+# possibly stale owner is acted upon.
+#
+# type: duration
+# default: '5m'
+# overwritten by: MULTI_REGION_SINGLETON_START_DELAY
+#singleton_start_delay = '5m'
 
 [otp]
 # Enable E-Mail or HMAC-based One Time Passwords as 2FA.
