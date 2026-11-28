@@ -118,6 +118,7 @@ rcgen = { version = "0.14.3", default-features = false, features = [
   "aws_lc_rs",
   "pem",
 ] }
+redis = { version = "1.8", features = ["tokio-comp", "connection-manager", "streams"] }
 vkv = { git = "https://github.com/alexwarg/vkv.git", tag = "v0.1.0", default-features = false }
 vkv-typed = { git = "https://github.com/alexwarg/vkv.git", tag = "v0.1.0", default-features = false, features = ["node"] }
 refinery = { version = "0.10", features = ["tokio-postgres"] }

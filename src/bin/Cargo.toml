@@ -20,6 +20,8 @@ jemalloc = ["dep:tikv-jemallocator"]
 hiqlite = ["rauthy-data/hiqlite", "rauthy-handlers/hiqlite", "rauthy-schedulers/hiqlite"]
 # Cache backends (`cache.backend = <name>`), at least one is needed
 cache_be_hiqlite = ["hiqlite", "rauthy-data/cache_be_hiqlite"]
+# Valkey
+cache_be_redis = ["rauthy-data/cache_be_redis"]
 # vkv, embedded
 cache_be_vkv = ["rauthy-data/cache_be_vkv"]
 # vkv with Raft inside a region (`[cache.vkv]` members); without it, vkv nodes are standalone or

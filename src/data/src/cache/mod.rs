@@ -91,6 +91,7 @@ pub mod be {
     use super::*;
 
     pub mod hiqlite;
+    pub mod redis;
     pub mod vkv;
 }
 
