@@ -96,6 +96,7 @@ impl DB {
     async fn init_cache_backend() -> Result<(), ErrorResponse> {
         let vars = &RauthyConfig::get().vars;
         let ctx = StartCtx {
+            region: vars.multi_region.region.as_deref(),
             data_dir: &vars.data_dir,
         };
         cache::set_backend(vars.cache.start(&ctx).await?);
