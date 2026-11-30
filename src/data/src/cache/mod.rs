@@ -58,6 +58,7 @@ macro_rules! backends {
     ($gen:ident!($($args:tt)*)) => {
         $gen! { ($($args)*)
             "hiqlite" => Hiqlite(hiqlite_backend::HiqliteCache),
+            "vkv" => Vkv(vkv_backend::VkvCache),
         }
     };
 }

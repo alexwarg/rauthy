@@ -16,6 +16,8 @@ autotests = false
 [features]
 default = ["jemalloc"]
 jemalloc = ["dep:tikv-jemallocator"]
+# vkv as embedded cache backend (`database.cache_backend = vkv`)
+vkv = ["rauthy-data/vkv"]
 
 profiling = []
 
