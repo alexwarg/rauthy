@@ -90,6 +90,7 @@ pub mod be {
     use super::*;
 
     pub mod hiqlite;
+    pub mod vkv;
 }
 
 /// The key/value cache, shared by all nodes, with an entry per variant and key. Its
