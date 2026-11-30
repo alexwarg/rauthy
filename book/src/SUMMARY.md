@@ -21,6 +21,7 @@
   - [Sessions](config/sessions.md)
   - [User Registration](config/user_reg.md)
   - [High Availability](config/ha.md)
+    - [vkv Embedded Cache](config/cache_vkv.md)
   - [Bootstrapping](config/bootstrap.md)
   - [Database Migrations](config/db_migration.md)
   - [UNIX Domain Sockets](config/unix_socket.md)

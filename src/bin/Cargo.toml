@@ -16,6 +16,12 @@ autotests = false
 [features]
 default = ["jemalloc"]
 jemalloc = ["dep:tikv-jemallocator"]
+# Cache backends (`cache.backend = <name>`), Hiqlite is always built
+# vkv, embedded
+cache_be_vkv = ["rauthy-data/cache_be_vkv"]
+# vkv with Raft inside a region (`[cache.vkv]` members); without it, vkv nodes are standalone or
+# multi-master only
+cache_be_vkv_raft = ["rauthy-data/cache_be_vkv_raft"]
 
 profiling = []
 
