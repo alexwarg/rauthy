@@ -14,6 +14,9 @@ doctest = false
 # Cache backends: `cache_be_<name>` builds `src/cache/be/<name>.rs`, see `src/cache/mod.rs`
 default = ["cache_be_hiqlite"]
 cache_be_hiqlite = []
+cache_be_vkv = ["dep:vkv", "dep:vkv-typed"]
+# Raft inside a region for vkv; without it, vkv nodes run standalone or multi-master
+cache_be_vkv_raft = ["cache_be_vkv", "vkv/raft"]
 
 [dependencies]
 rauthy-api-types = { path = "../api_types" }
@@ -64,6 +67,8 @@ oxttl = { workspace = true }
 postgres-types = { workspace = true }
 rand_core = { workspace = true }
 rcgen = { workspace = true }
+vkv = { workspace = true, optional = true }
+vkv-typed = { workspace = true, optional = true }
 regex = { workspace = true }
 reqwest = { workspace = true }
 aws-lc-rs = { workspace = true }

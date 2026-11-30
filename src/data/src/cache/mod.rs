@@ -83,6 +83,7 @@ use tokio::time::sleep;
 #[rustfmt::skip]
 #[cfg(not(any(
     feature = "cache_be_hiqlite",
+    feature = "cache_be_vkv",
 )))]
 compile_error!("Rauthy needs a cache backend, enable at least one `cache_be_<name>` feature");
 
@@ -91,6 +92,8 @@ pub mod be {
 
     #[cfg(feature = "cache_be_hiqlite")]
     pub mod hiqlite;
+    #[cfg(feature = "cache_be_vkv")]
+    pub mod vkv;
 }
 
 /// The cache backend selected at startup, called through `Cache`. Not boxed: there is only one,
@@ -99,6 +102,8 @@ pub mod be {
 pub enum CacheClient {
     #[cfg(feature = "cache_be_hiqlite")]
     Hiqlite(be::hiqlite::Backend),
+    #[cfg(feature = "cache_be_vkv")]
+    Vkv(be::vkv::Backend),
 }
 
 /// `dispatch!(|b| b.method(args))` calls `method` on the backend selected at startup
@@ -118,6 +123,8 @@ macro_rules! dispatch {
         match $client {
             #[cfg(feature = "cache_be_hiqlite")]
             CacheClient::Hiqlite($b) => $call,
+            #[cfg(feature = "cache_be_vkv")]
+            CacheClient::Vkv($b) => $call,
         }
     };
 }
@@ -137,6 +144,8 @@ macro_rules! dispatch_single {
 const BUILT: &[(&str, config::ParseFn)] = &[
     #[cfg(feature = "cache_be_hiqlite")]
     (be::hiqlite::NAME, be::hiqlite::parse_config),
+    #[cfg(feature = "cache_be_vkv")]
+    (be::vkv::NAME, be::vkv::parse_config),
 ];
 
 /// The key/value cache, shared by all nodes, with an entry per variant and key. Its
