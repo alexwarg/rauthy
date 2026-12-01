@@ -47,7 +47,7 @@ fn config_err(msg: impl std::fmt::Display) -> ErrorResponse {
 }
 
 /// `[cluster.vkv]`, see the HA docs.
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct VkvConfig {
     /// This node's name, unique across all regions. Default: the hostname.
     pub node_id: Option<String>,
@@ -73,6 +73,39 @@ pub struct VkvConfig {
     pub wal_sync_ms: u64,
     /// Memory limit in bytes, `0` = unlimited (evicting least recently used keys above it).
     pub max_memory: u64,
+}
+
+/// Hides `private_key` and `psk`.
+impl std::fmt::Debug for VkvConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let redact = |v: &Option<String>| v.as_ref().map(|_| "<redacted>");
+        f.debug_struct("VkvConfig")
+            .field("node_id", &self.node_id)
+            .field("private_key", &redact(&self.private_key))
+            .field("psk", &redact(&self.psk))
+            .field("raft_id", &self.raft_id)
+            .field("raft_listen", &self.raft_listen)
+            .field("raft_members", &self.raft_members)
+            .field("mm_listen", &self.mm_listen)
+            .field("mm_peers", &self.mm_peers)
+            .field("persist", &self.persist)
+            .field("wal_sync_ms", &self.wal_sync_ms)
+            .field("max_memory", &self.max_memory)
+            .finish()
+    }
+}
+
+/// Creates `dir` readable for the rauthy user only: snapshots and the WAL hold sessions, auth
+/// codes and cached secrets. An existing directory is restricted as well.
+fn private_dir(dir: &std::path::Path) -> Result<(), ErrorResponse> {
+    let err = |e: std::io::Error| config_err(format!("`{}`: {e}", dir.display()));
+    std::fs::create_dir_all(dir).map_err(err)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).map_err(err)?;
+    }
+    Ok(())
 }
 
 /// `[cluster.vkv]`, see [`VkvConfig::parse`].
@@ -222,6 +255,7 @@ impl VkvCache {
         }
         if vars.persist {
             let dir = std::path::Path::new(data_dir).join("vkv");
+            private_dir(&dir)?;
             builder = builder.persist(PersistConfig::new(dir));
         }
 
@@ -623,6 +657,28 @@ mod tests {
 
     fn parse(section: &str) -> VkvConfig {
         VkvConfig::parse(toml::from_str(section).unwrap())
+    }
+
+    #[test]
+    fn debug_hides_the_keys() {
+        let c = parse("private_key = 'secret-key'\npsk = 'secret-psk'");
+        let out = format!("{c:?}");
+        assert!(!out.contains("secret"), "{out}");
+        assert!(out.contains("<redacted>"), "{out}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn private_dir_is_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let base = std::env::temp_dir().join(format!("rauthy-vkv-dir-{}", std::process::id()));
+        let dir = base.join("vkv");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        private_dir(&dir).unwrap();
+        let mode = std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777;
+        std::fs::remove_dir_all(&base).unwrap();
+        assert_eq!(mode, 0o700);
     }
 
     #[test]
