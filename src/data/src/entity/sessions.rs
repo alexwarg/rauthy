@@ -8,6 +8,7 @@
 //! Lifetime and state rules live in [`Session::is_valid`] and [`Session::set_authenticated`].
 
 use crate::api_cookie::ApiCookie;
+use crate::cache::{CacheView, Cached};
 use crate::database::{Cache, DB};
 use crate::entity::continuation_token::ContinuationToken;
 use crate::entity::users::User;
@@ -53,7 +54,37 @@ pub struct Session {
     pub remote_ip: Option<String>,
 }
 
+/// A [`Session`] read in place from the cache ([`Session::find_cached`]): the same fields, the
+/// strings borrowed from the cached bytes. Encoded exactly like a `Session`.
+#[derive(Serialize, Deserialize)]
+pub struct SessionRef<'a> {
+    pub id: &'a str,
+    pub csrf_token: &'a str,
+    #[serde(borrow)]
+    pub user_id: Option<&'a str>,
+    #[serde(borrow)]
+    pub roles: Option<&'a str>,
+    #[serde(borrow)]
+    pub groups: Option<&'a str>,
+    pub is_mfa: bool,
+    pub state: SessionState,
+    pub exp: i64,
+    pub last_seen: i64,
+    #[serde(borrow)]
+    pub remote_ip: Option<&'a str>,
+}
+
+impl CacheView for Session {
+    type Ref<'a> = SessionRef<'a>;
+}
+
 impl Debug for Session {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        self.view().fmt(f)
+    }
+}
+
+impl Debug for SessionRef<'_> {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
@@ -198,22 +229,49 @@ impl Session {
     pub async fn find(id: String) -> Result<Self, ErrorResponse> {
         let client = DB::cache();
 
-        if let Some(slf) = client.get(Cache::Session, id.clone()).await? {
+        if let Some(slf) = client.get(Cache::Session, &id).await? {
             return Ok(slf);
         }
 
-        let sql = sql_map!(Session, "SELECT * FROM sessions WHERE id = $1");
-        let slf: Self = if is_hiqlite() {
-            DB::hql().query_map_one(sql, params!(id)).await?
-        } else {
-            DB::pg_query_one(sql, &[&id]).await?
-        };
-
+        let slf = Self::find_db(id).await?;
         client
-            .put(Cache::Session, slf.id.clone(), &slf, CACHE_TTL_SESSION)
+            .put(Cache::Session, &slf.id, &slf, CACHE_TTL_SESSION)
             .await?;
 
         Ok(slf)
+    }
+
+    /// [`Session::find`], read in place: check the session on [`Cached::view`] before
+    /// [`SessionRef::to_session`] allocates an owned one.
+    pub async fn find_cached(id: String) -> Result<Cached<Self>, ErrorResponse> {
+        let client = DB::cache();
+
+        if let Some(cached) = client.get_cached(Cache::Session, &id).await? {
+            return Ok(cached);
+        }
+
+        let slf = Self::find_db(id).await?;
+        let cached = Cached::encode(&slf)?;
+        client
+            .put_bytes(
+                Cache::Session,
+                slf.id,
+                cached.bytes().to_vec(),
+                CACHE_TTL_SESSION,
+            )
+            .await?;
+
+        Ok(cached)
+    }
+
+    /// Takes the id owned: Hiqlite's parameters take it over, an unknown session id costs no copy.
+    async fn find_db(id: String) -> Result<Self, ErrorResponse> {
+        let sql = sql_map!(Session, "SELECT * FROM sessions WHERE id = $1");
+        if is_hiqlite() {
+            Ok(DB::hql().query_map_one(sql, params!(id)).await?)
+        } else {
+            DB::pg_query_one(sql, &[&id]).await
+        }
     }
 
     // not cached -> only used in the admin ui and can get very big
@@ -785,6 +843,122 @@ impl Session {
             .map_err(|_| ErrorResponse::new(ErrorResponseType::Internal, "invalid SessionState"))
     }
 
+    /// Checks expiry, timeout, state, and the optional remote IP: see [`SessionRef::is_valid`].
+    #[must_use]
+    pub fn is_valid(
+        &self,
+        session_timeout: i64,
+        remote_ip: Option<IpAddr>,
+        req_path: &str,
+    ) -> bool {
+        self.view().is_valid(session_timeout, remote_ip, req_path)
+    }
+
+    /// The session as a [`SessionRef`], borrowing its strings: no allocation.
+    #[must_use]
+    pub fn view(&self) -> SessionRef<'_> {
+        SessionRef {
+            id: &self.id,
+            csrf_token: &self.csrf_token,
+            user_id: self.user_id.as_deref(),
+            roles: self.roles.as_deref(),
+            groups: self.groups.as_deref(),
+            is_mfa: self.is_mfa,
+            state: self.state.clone(),
+            exp: self.exp,
+            last_seen: self.last_seen,
+            remote_ip: self.remote_ip.as_deref(),
+        }
+    }
+
+    pub fn groups_as_vec(&self) -> Result<Vec<&str>, ErrorResponse> {
+        if self.groups.is_none() {
+            return Ok(Vec::default());
+        }
+        let mut res = Vec::new();
+        self.groups
+            .as_ref()
+            .unwrap()
+            .split(',')
+            .map(str::trim)
+            .for_each(|g| res.push(g));
+        Ok(res)
+    }
+
+    pub fn roles_as_vec(&self) -> Result<Vec<String>, ErrorResponse> {
+        if self.roles.is_none() {
+            return Err(ErrorResponse::new(
+                ErrorResponseType::NotFound,
+                format!("User '{}' is not assigned to any roles", self.id),
+            ));
+        }
+        Ok(self
+            .roles
+            .as_ref()
+            .unwrap()
+            .split(',')
+            .map(ToString::to_string)
+            .collect())
+    }
+
+    #[inline]
+    pub async fn set_mfa(&mut self, assurance: MfaAssurance) -> Result<(), ErrorResponse> {
+        self.is_mfa = assurance.apply_to(self.is_mfa);
+        self.upsert().await
+    }
+
+    /// True when a second factor has completed on this session for its current principal.
+    #[inline]
+    #[must_use]
+    pub fn is_mfa_completed(&self) -> bool {
+        self.is_mfa
+    }
+
+    #[inline(always)]
+    pub fn validate_csrf(&self, req: &HttpRequest) -> Result<(), ErrorResponse> {
+        self.view().validate_csrf(req)
+    }
+
+    pub fn validate_user_expiry(&mut self, user: &User) -> Result<(), ErrorResponse> {
+        if let Some(ts) = user.user_expires {
+            if Utc::now().timestamp() > ts {
+                return Err(ErrorResponse::new(
+                    ErrorResponseType::Forbidden,
+                    "User has expired",
+                ));
+            } else if ts < self.exp {
+                self.exp = ts;
+            }
+        }
+
+        Ok(())
+    }
+}
+
+impl SessionRef<'_> {
+    /// The owned session: allocates its strings.
+    #[must_use]
+    pub fn to_session(&self) -> Session {
+        Session {
+            id: self.id.to_string(),
+            csrf_token: self.csrf_token.to_string(),
+            user_id: self.user_id.map(str::to_string),
+            roles: self.roles.map(str::to_string),
+            groups: self.groups.map(str::to_string),
+            is_mfa: self.is_mfa,
+            state: self.state.clone(),
+            exp: self.exp,
+            last_seen: self.last_seen,
+            remote_ip: self.remote_ip.map(str::to_string),
+        }
+    }
+
+    #[inline(always)]
+    pub fn state(&self) -> Result<SessionState, ErrorResponse> {
+        SessionState::from_str(self.state.as_str())
+            .map_err(|_| ErrorResponse::new(ErrorResponseType::Internal, "invalid SessionState"))
+    }
+
     /// Checks expiry, timeout, state, and the optional remote IP.
     pub fn is_valid(
         &self,
@@ -859,10 +1033,7 @@ impl Session {
         };
 
         if let Some(remote_ip) = remote_ip {
-            let session_ip = self
-                .remote_ip
-                .as_ref()
-                .and_then(|ip| IpAddr::from_str(ip).ok());
+            let session_ip = self.remote_ip.and_then(|ip| IpAddr::from_str(ip).ok());
             if Some(remote_ip) != session_ip {
                 warn!(
                     session_id = self.id,
@@ -875,49 +1046,6 @@ impl Session {
         }
 
         init_allowed
-    }
-
-    pub fn groups_as_vec(&self) -> Result<Vec<&str>, ErrorResponse> {
-        if self.groups.is_none() {
-            return Ok(Vec::default());
-        }
-        let mut res = Vec::new();
-        self.groups
-            .as_ref()
-            .unwrap()
-            .split(',')
-            .map(str::trim)
-            .for_each(|g| res.push(g));
-        Ok(res)
-    }
-
-    pub fn roles_as_vec(&self) -> Result<Vec<String>, ErrorResponse> {
-        if self.roles.is_none() {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::NotFound,
-                format!("User '{}' is not assigned to any roles", self.id),
-            ));
-        }
-        Ok(self
-            .roles
-            .as_ref()
-            .unwrap()
-            .split(',')
-            .map(ToString::to_string)
-            .collect())
-    }
-
-    #[inline]
-    pub async fn set_mfa(&mut self, assurance: MfaAssurance) -> Result<(), ErrorResponse> {
-        self.is_mfa = assurance.apply_to(self.is_mfa);
-        self.upsert().await
-    }
-
-    /// True when a second factor has completed on this session for its current principal.
-    #[inline]
-    #[must_use]
-    pub fn is_mfa_completed(&self) -> bool {
-        self.is_mfa
     }
 
     #[inline(always)]
@@ -937,21 +1065,6 @@ impl Session {
             ErrorResponseType::CSRFTokenError,
             "CSRF Token is not correct",
         ))
-    }
-
-    pub fn validate_user_expiry(&mut self, user: &User) -> Result<(), ErrorResponse> {
-        if let Some(ts) = user.user_expires {
-            if Utc::now().timestamp() > ts {
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::Forbidden,
-                    "User has expired",
-                ));
-            } else if ts < self.exp {
-                self.exp = ts;
-            }
-        }
-
-        Ok(())
     }
 }
 
@@ -976,6 +1089,39 @@ mod tests {
     use std::net::IpAddr;
     use std::str::FromStr;
     use std::time::Duration;
+
+    /// The cache reads sessions in place as `SessionRef`: both must encode to the same bytes, so
+    /// a session cached by `put` reads as a view and the other way round.
+    #[test]
+    fn session_ref_has_the_session_layout() {
+        use crate::cache::Cached;
+
+        let mut s = Session::new(Duration::from_hours(1), None);
+        s.user_id = Some("user-1".to_string());
+        s.roles = Some("admin,user".to_string());
+        s.remote_ip = Some("10.0.0.1".to_string());
+
+        let cached = Cached::encode(&s).unwrap();
+        let view = cached.view().unwrap();
+        assert_eq!(view.id, s.id);
+        assert_eq!(view.csrf_token, s.csrf_token);
+        assert_eq!(view.user_id, Some("user-1"));
+        assert_eq!(view.groups, None);
+        assert_eq!(view.state, s.state);
+        assert_eq!(view.remote_ip, Some("10.0.0.1"));
+        assert_eq!(
+            Cached::<Session>::encode(&view.to_session())
+                .unwrap()
+                .bytes(),
+            cached.bytes(),
+            "the owned copy encodes to the same bytes"
+        );
+        assert!(
+            cached.bytes().as_ptr_range().contains(&view.id.as_ptr()),
+            "read in place"
+        );
+        assert_eq!(format!("{s:?}"), format!("{view:?}"));
+    }
 
     #[test]
     fn test_validate_csrf() {

@@ -88,7 +88,7 @@ pub async fn send(
         DB::cache()
             .put(
                 Cache::Atproto,
-                nonce_cache_key.clone(),
+                nonce_cache_key.as_str(),
                 &next_nonce,
                 CACHE_TTL_AUTH_PROVIDER_CALLBACK,
             )

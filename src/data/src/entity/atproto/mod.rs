@@ -177,7 +177,7 @@ impl Client {
         DB::cache()
             .put(
                 Cache::Atproto,
-                state.to_string(),
+                state,
                 &AuthorizeState {
                     iss: metadata.issuer.clone(),
                     dpop_key,
@@ -227,7 +227,7 @@ impl Client {
         // Reading and removing in one atomic step prevents a replayed callback from reusing the
         // state, with no lookup-then-delete race in between
         let state: AuthorizeState = DB::cache()
-            .get_remove(Cache::Atproto, params.state.clone())
+            .get_remove(Cache::Atproto, params.state.as_str())
             .await?
             .ok_or_else(|| {
                 ErrorResponse::new(ErrorResponseType::BadRequest, "unknown authorization state")

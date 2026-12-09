@@ -42,7 +42,7 @@ pub async fn resolve_txt(query: &str) -> Result<Vec<String>, ErrorResponse> {
         .collect();
 
     DB::cache()
-        .put(Cache::Atproto, key, &records, CACHE_TTL_ATPROTO)
+        .put(Cache::Atproto, key.as_str(), &records, CACHE_TTL_ATPROTO)
         .await?;
     Ok(records)
 }

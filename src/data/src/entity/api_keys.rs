@@ -1,3 +1,4 @@
+use crate::cache::CacheKey;
 use crate::database::{Cache, DB};
 use chrono::Utc;
 use cryptr::{EncKeys, EncValue};
@@ -309,12 +310,12 @@ UPDATE api_keys SET secret = $1, access = $2, enc_key_id = $3 WHERE name = $4 AN
 impl ApiKeyEntity {
     #[inline]
     #[must_use]
-    pub fn cache_idx(name: &str) -> String {
-        format!("api_key_{name}")
+    pub fn cache_idx(name: &str) -> (&'static str, &str) {
+        ("api_key_", name)
     }
 
     async fn cache_invalidate(name: &str) -> Result<(), ErrorResponse> {
-        DB::cache_delete_delayed([(Cache::App, Some(Self::cache_idx(name)))]).await?;
+        DB::cache_delete_delayed([(Cache::App, Some(Self::cache_idx(name).into_string()))]).await?;
         Ok(())
     }
 
@@ -325,8 +326,8 @@ impl ApiKeyEntity {
         })?;
 
         let client = DB::cache();
-        let idx = Self::cache_idx(name);
-        let api_key = if let Some(key) = client.get(Cache::App, &idx).await? {
+        let idx = || Self::cache_idx(name);
+        let api_key = if let Some(key) = client.get(Cache::App, idx()).await? {
             key
         } else {
             let key = Self::find(name).await?.into_api_key().map_err(|_| {
@@ -336,7 +337,7 @@ impl ApiKeyEntity {
                     "Invalid API Key name - no data found",
                 )
             })?;
-            client.put(Cache::App, idx, &key, CACHE_TTL_APP).await?;
+            client.put(Cache::App, idx(), &key, CACHE_TTL_APP).await?;
             key
         };
 
@@ -562,6 +563,11 @@ impl From<rauthy_api_types::api_keys::ApiKeyAccess> for ApiKeyAccess {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// The key in parts is the key the `format!` used to build: cached data stays valid.
+    #[test]
+    fn cache_idx_is_the_formatted_key() {
+        assert_eq!(ApiKeyEntity::cache_idx("ci").into_string(), "api_key_ci");
+    }
     use crate::init_test_enc_keys as init_keys;
 
     fn access() -> Vec<ApiKeyAccess> {

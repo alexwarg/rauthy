@@ -287,10 +287,10 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)"
     }
 
     pub async fn find(user_id: &str, name: &str) -> Result<Self, ErrorResponse> {
-        let idx = Self::cache_idx_single(user_id, name);
+        let idx = || Self::cache_idx_single(user_id, name);
         let client = DB::cache();
 
-        if let Some(slf) = client.get(Cache::Webauthn, &idx).await? {
+        if let Some(slf) = client.get(Cache::Webauthn, idx()).await? {
             return Ok(slf);
         }
 
@@ -305,7 +305,7 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)"
         };
 
         let ttl = Some(RauthyConfig::get().vars.webauthn.req_exp.as_secs() as i64);
-        client.put(Cache::Webauthn, idx, &slf, ttl).await?;
+        client.put(Cache::Webauthn, idx(), &slf, ttl).await?;
 
         Ok(slf)
     }
@@ -334,10 +334,10 @@ SELECT * FROM passkeys WHERE credential_id = $1 AND resident_key = true"
     }
 
     pub async fn find_cred_ids_for_user(user_id: &str) -> Result<Vec<CredentialID>, ErrorResponse> {
-        let idx = Self::cache_idx_creds(user_id);
+        let idx = || Self::cache_idx_creds(user_id);
         let client = DB::cache();
 
-        let opt: Option<Vec<Vec<u8>>> = client.get(Cache::Webauthn, &idx).await?;
+        let opt: Option<Vec<Vec<u8>>> = client.get(Cache::Webauthn, idx()).await?;
         if let Some(bytes) = opt {
             return Ok(bytes);
         }
@@ -359,16 +359,16 @@ SELECT * FROM passkeys WHERE credential_id = $1 AND resident_key = true"
         };
 
         let ttl = Some(RauthyConfig::get().vars.webauthn.req_exp.as_secs() as i64);
-        client.put(Cache::Webauthn, idx, &creds, ttl).await?;
+        client.put(Cache::Webauthn, idx(), &creds, ttl).await?;
 
         Ok(creds)
     }
 
     pub async fn find_for_user(user_id: &str) -> Result<Vec<Self>, ErrorResponse> {
-        let idx = Self::cache_idx_user(user_id);
+        let idx = || Self::cache_idx_user(user_id);
         let client = DB::cache();
 
-        if let Some(slf) = client.get(Cache::Webauthn, &idx).await? {
+        if let Some(slf) = client.get(Cache::Webauthn, idx()).await? {
             return Ok(slf);
         }
 
@@ -380,16 +380,16 @@ SELECT * FROM passkeys WHERE credential_id = $1 AND resident_key = true"
         };
 
         let ttl = Some(RauthyConfig::get().vars.webauthn.req_exp.as_secs() as i64);
-        client.put(Cache::Webauthn, idx, &pks, ttl).await?;
+        client.put(Cache::Webauthn, idx(), &pks, ttl).await?;
 
         Ok(pks)
     }
 
     pub async fn find_for_user_with_uv(user_id: &str) -> Result<Vec<Self>, ErrorResponse> {
-        let idx = Self::cache_idx_user_with_uv(user_id);
+        let idx = || Self::cache_idx_user_with_uv(user_id);
         let client = DB::cache();
 
-        if let Some(slf) = client.get(Cache::Webauthn, &idx).await? {
+        if let Some(slf) = client.get(Cache::Webauthn, idx()).await? {
             return Ok(slf);
         }
 
@@ -406,7 +406,7 @@ SELECT * FROM passkeys WHERE user_id = $1 AND user_verified = true"
         };
 
         let ttl = Some(RauthyConfig::get().vars.webauthn.req_exp.as_secs() as i64);
-        client.put(Cache::Webauthn, idx, &pks, ttl).await?;
+        client.put(Cache::Webauthn, idx(), &pks, ttl).await?;
 
         Ok(pks)
     }
@@ -497,26 +497,26 @@ impl PasskeyEntity {
 
     /// Index for a single passkey for a user
     #[inline]
-    fn cache_idx_single(user_id: &str, name: &str) -> String {
-        format!("{IDX_WEBAUTHN}{user_id}{name}")
+    fn cache_idx_single<'a>(user_id: &'a str, name: &'a str) -> (&'static str, &'a str, &'a str) {
+        (IDX_WEBAUTHN, user_id, name)
     }
 
     /// Index for all passkeys a user has
     #[inline]
-    fn cache_idx_user(user_id: &str) -> String {
-        format!("{IDX_WEBAUTHN}{user_id}")
+    fn cache_idx_user(user_id: &str) -> (&'static str, &str) {
+        (IDX_WEBAUTHN, user_id)
     }
 
     /// Index for all passkeys a user has
     #[inline]
-    fn cache_idx_user_with_uv(user_id: &str) -> String {
-        format!("{IDX_WEBAUTHN}_UV_{user_id}")
+    fn cache_idx_user_with_uv(user_id: &str) -> (&'static str, &'static str, &str) {
+        (IDX_WEBAUTHN, "_UV_", user_id)
     }
 
     /// Index for credentials for a user
     #[inline]
-    fn cache_idx_creds(user_id: &str) -> String {
-        format!("{IDX_WEBAUTHN}{user_id}_creds")
+    fn cache_idx_creds(user_id: &str) -> (&'static str, &str, &'static str) {
+        (IDX_WEBAUTHN, user_id, "_creds")
     }
 }
 
@@ -541,6 +541,29 @@ fn format_aaguid(aaguid: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cache::CacheKey;
+
+    /// The keys in parts are the keys the `format!`s used to build: cached data stays valid.
+    #[test]
+    fn cache_keys_are_the_formatted_keys() {
+        let (user, name) = ("u-1", "my key");
+        assert_eq!(
+            PasskeyEntity::cache_idx_single(user, name).into_string(),
+            format!("{IDX_WEBAUTHN}{user}{name}")
+        );
+        assert_eq!(
+            PasskeyEntity::cache_idx_user(user).into_string(),
+            format!("{IDX_WEBAUTHN}{user}")
+        );
+        assert_eq!(
+            PasskeyEntity::cache_idx_user_with_uv(user).into_string(),
+            format!("{IDX_WEBAUTHN}_UV_{user}")
+        );
+        assert_eq!(
+            PasskeyEntity::cache_idx_creds(user).into_string(),
+            format!("{IDX_WEBAUTHN}{user}_creds")
+        );
+    }
     use webauthn_rs::prelude::{Credential, ParsedAttestationData};
 
     // Payloads generated with webauthn-rs 0.5.5 to verify stored passkeys stay readable on upgrade.

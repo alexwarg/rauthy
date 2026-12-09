@@ -1,3 +1,4 @@
+use crate::cache::CacheKey;
 use crate::database::{Cache, DB};
 use crate::email::email_change_confirm::send_email_confirm_change;
 use crate::email::email_change_info::send_email_change_info_new;
@@ -292,8 +293,8 @@ LIMIT $3";
 impl User {
     pub async fn invalidate_cache(user_id: &str, email: &str) -> Result<(), ErrorResponse> {
         DB::cache_delete_delayed([
-            (Cache::User, Some(format!("{IDX_USERS}_{user_id}"))),
-            (Cache::User, Some(format!("{IDX_USERS}_{email}"))),
+            (Cache::User, Some(Self::cache_idx(user_id).into_string())),
+            (Cache::User, Some(Self::cache_idx(email).into_string())),
         ])
         .await
     }
@@ -635,7 +636,7 @@ WHERE user_id = $1
     }
 
     pub async fn exists(id: String) -> Result<(), ErrorResponse> {
-        let idx = format!("{IDX_USERS}_{id}");
+        let idx = Self::cache_idx(&id);
 
         let opt: Option<Self> = DB::cache().get(Cache::User, idx).await?;
         if opt.is_some() {
@@ -659,14 +660,20 @@ WHERE user_id = $1
         Ok(())
     }
 
+    /// The cache key of a user, by id or by email.
+    fn cache_idx(id_or_email: &str) -> (&'static str, &'static str, &str) {
+        (IDX_USERS, "_", id_or_email)
+    }
+
     pub async fn find(id: String) -> Result<Self, ErrorResponse> {
-        let idx = format!("{IDX_USERS}_{id}");
         let client = DB::cache();
 
-        if let Some(slf) = client.get(Cache::User, &idx).await? {
+        if let Some(slf) = client.get(Cache::User, Self::cache_idx(&id)).await? {
             return Ok(slf);
         }
 
+        // owned before the id moves into Hiqlite's parameters
+        let idx = Self::cache_idx(&id).into_string();
         let sql = sql_map!(User, "SELECT * FROM users WHERE id = $1");
         let slf: Self = if is_hiqlite() {
             DB::hql().query_map_one(sql, params!(id)).await?
@@ -681,13 +688,14 @@ WHERE user_id = $1
     pub async fn find_by_email(email: String) -> Result<User, ErrorResponse> {
         let email = email.to_lowercase();
 
-        let idx = format!("{IDX_USERS}_{email}");
         let client = DB::cache();
 
-        if let Some(slf) = client.get(Cache::User, &idx).await? {
+        if let Some(slf) = client.get(Cache::User, Self::cache_idx(&email)).await? {
             return Ok(slf);
         }
 
+        // owned before the email moves into Hiqlite's parameters
+        let idx = Self::cache_idx(&email).into_string();
         let sql = sql_map!(User, "SELECT * FROM users WHERE email = $1");
         let slf = if is_hiqlite() {
             DB::hql().query_map_one(sql, params!(email)).await?
@@ -1561,10 +1569,12 @@ RETURNING email, email_verified, enabled"
     async fn invalidate_cache_also(&self, other_email: Option<&str>) -> Result<(), ErrorResponse> {
         let id = self.id.as_str();
         let email = self.email.as_str();
-        let mut keys: Vec<String> =
-            vec![format!("{IDX_USERS}_{id}"), format!("{IDX_USERS}_{email}")];
+        let mut keys: Vec<String> = vec![
+            Self::cache_idx(id).into_string(),
+            Self::cache_idx(email).into_string(),
+        ];
         if let Some(other) = other_email.filter(|other| *other != email) {
-            keys.push(format!("{IDX_USERS}_{other}"));
+            keys.push(Self::cache_idx(other).into_string());
         }
 
         DB::cache_delete_delayed(keys.into_iter().map(|key| (Cache::User, Some(key)))).await
@@ -2820,6 +2830,19 @@ mod tests {
     use crate::entity::sessions::{Session, SessionState};
     use pretty_assertions::assert_eq;
     use std::ops::Sub;
+
+    /// The key in parts is the key the `format!` used to build: cached data stays valid.
+    #[test]
+    fn cache_idx_is_the_formatted_key() {
+        assert_eq!(
+            User::cache_idx("u-1").into_string(),
+            format!("{IDX_USERS}_u-1")
+        );
+        assert_eq!(
+            User::cache_idx("a@b.de").key_str().as_str(),
+            format!("{IDX_USERS}_a@b.de")
+        );
+    }
 
     #[test]
     fn test_session_impl() {

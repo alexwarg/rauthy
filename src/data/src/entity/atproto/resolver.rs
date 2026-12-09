@@ -179,7 +179,9 @@ async fn resolve_identity(input: &str) -> Result<(Did, String), ErrorResponse> {
         ),
         Err(_) => (CachedIdentity::NotFound, CACHE_TTL_ATPROTO_NEGATIVE),
     };
-    DB::cache().put(Cache::Atproto, key, &cached, ttl).await?;
+    DB::cache()
+        .put(Cache::Atproto, key.as_str(), &cached, ttl)
+        .await?;
     resolved
 }
 
@@ -333,9 +335,7 @@ async fn cached_fetch_json<T: Serialize + DeserializeOwned>(
         return Ok(cached);
     }
     let value = fetch_json::<T>(url).await?;
-    DB::cache()
-        .put(Cache::Atproto, key.to_string(), &value, ttl)
-        .await?;
+    DB::cache().put(Cache::Atproto, key, &value, ttl).await?;
     Ok(value)
 }
 

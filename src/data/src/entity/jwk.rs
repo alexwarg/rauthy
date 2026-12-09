@@ -1,3 +1,4 @@
+use crate::cache::CacheKey;
 use crate::database::{Cache, DB};
 use crate::events::event::Event;
 use crate::rauthy_config::RauthyConfig;
@@ -139,6 +140,16 @@ pub struct JWKS {
 }
 
 // CRUD
+/// The cache key of a key pair by its key id.
+fn kid_cache_key(kid: &str) -> (&'static str, &str) {
+    (IDX_JWK_KID, kid)
+}
+
+/// The cache key of the latest key pair of an algorithm.
+fn latest_cache_key(alg: &JwkKeyPairAlg) -> (&'static str, &str) {
+    (IDX_JWK_LATEST, alg.as_str())
+}
+
 impl JWKS {
     pub async fn find_pk() -> Result<JWKS, ErrorResponse> {
         let client = DB::cache();
@@ -182,10 +193,10 @@ impl JWKS {
         encoding: ContentEncoding,
         shape: CertsShape,
     ) -> Result<JWKSCached, ErrorResponse> {
-        let idx = Self::certs_cache_key(encoding, shape);
+        let idx = || Self::certs_cache_key(encoding, shape);
         let client = DB::cache();
 
-        if let Some(slf) = client.get(Cache::App, &idx).await? {
+        if let Some(slf) = client.get(Cache::App, idx()).await? {
             return Ok(slf);
         }
 
@@ -196,7 +207,7 @@ impl JWKS {
             data: encoding.compress(body.as_bytes()).await?,
         };
 
-        client.put(Cache::App, idx, &slf, CACHE_TTL_APP).await?;
+        client.put(Cache::App, idx(), &slf, CACHE_TTL_APP).await?;
 
         Ok(slf)
     }
@@ -217,19 +228,21 @@ impl JWKS {
                     skip_akp: flags & 0b010 != 0,
                     rfc_9864: flags & 0b100 != 0,
                 };
-                keys.push(Self::certs_cache_key(encoding, shape));
+                keys.push(Self::certs_cache_key(encoding, shape).into_string());
             }
         }
         keys
     }
 
-    fn certs_cache_key(encoding: ContentEncoding, shape: CertsShape) -> String {
-        format!(
-            "{}-{}{}{}-{}",
+    fn certs_cache_key(encoding: ContentEncoding, shape: CertsShape) -> impl CacheKey + Copy {
+        let bit = |b: bool| if b { "1" } else { "0" };
+        (
             IDX_JWKS_CERTS,
-            u8::from(shape.skip_okp),
-            u8::from(shape.skip_akp),
-            u8::from(shape.rfc_9864),
+            "-",
+            bit(shape.skip_okp),
+            bit(shape.skip_akp),
+            bit(shape.rfc_9864),
+            "-",
             encoding.cache_code(),
         )
     }
@@ -381,7 +394,7 @@ impl JWKS {
         for alg in ALGS {
             cache_entries.push((
                 Cache::App,
-                Some(Cow::Owned(format!("{IDX_JWK_LATEST}{}", alg.as_str()))),
+                Some(Cow::Owned(latest_cache_key(&alg).into_string())),
             ));
         }
         DB::cache_delete_delayed(cache_entries).await?;
@@ -841,13 +854,14 @@ impl JwkKeyPair {
 
     // Returns a JWK by a given Key Identifier (kid)
     pub async fn find(kid: String) -> Result<Self, ErrorResponse> {
-        let idx = format!("{IDX_JWK_KID}{kid}");
         let client = DB::cache();
 
-        if let Some(slf) = client.get(Cache::App, &idx).await? {
+        if let Some(slf) = client.get(Cache::App, kid_cache_key(&kid)).await? {
             return Ok(slf);
         }
 
+        // owned before the kid moves into Hiqlite's parameters
+        let idx = kid_cache_key(&kid).into_string();
         let sql = sql_map!(Jwk, "SELECT * FROM jwks WHERE kid = $1");
         let jwk: Jwk = if is_hiqlite() {
             DB::hql().query_map_one(sql, params!(kid)).await?
@@ -865,10 +879,10 @@ impl JwkKeyPair {
     // Returns the latest JWK (especially important after a [JWK Rotation](crate::api::rotate_jwk)
     // by a given algorithm.
     pub async fn find_latest(key_pair_alg: JwkKeyPairAlg) -> Result<Self, ErrorResponse> {
-        let idx = format!("{}{}", IDX_JWK_LATEST, key_pair_alg.as_str());
+        let idx = || latest_cache_key(&key_pair_alg);
         let client = DB::cache();
 
-        if let Some(slf) = client.get(Cache::App, &idx).await? {
+        if let Some(slf) = client.get(Cache::App, idx()).await? {
             return Ok(slf);
         }
 
@@ -897,7 +911,7 @@ LIMIT 1"
         };
 
         let jwk = JwkKeyPair::decrypt(&jwk_latest, key_pair_alg)?;
-        client.put(Cache::App, idx, &jwk, CACHE_TTL_APP).await?;
+        client.put(Cache::App, idx(), &jwk, CACHE_TTL_APP).await?;
 
         Ok(jwk)
     }
@@ -1294,7 +1308,39 @@ where
 
 #[cfg(test)]
 mod tests {
-    use crate::entity::jwk::{JWKSPublicKey, JwkKeyPair, JwkKeyPairAlg, JwkKeyPairType};
+    use crate::cache::CacheKey;
+    use crate::entity::jwk::{
+        CertsShape, JWKS, JWKSPublicKey, JwkKeyPair, JwkKeyPairAlg, JwkKeyPairType, kid_cache_key,
+        latest_cache_key,
+    };
+    use rauthy_common::compression::ContentEncoding;
+    use rauthy_common::constants::{IDX_JWK_KID, IDX_JWK_LATEST, IDX_JWKS_CERTS};
+
+    /// The keys in parts are the keys the `format!`s used to build: cached data stays valid.
+    #[test]
+    fn cache_keys_are_the_formatted_keys() {
+        assert_eq!(
+            kid_cache_key("k1").into_string(),
+            format!("{IDX_JWK_KID}k1")
+        );
+        assert_eq!(
+            latest_cache_key(&JwkKeyPairAlg::EdDSA).into_string(),
+            format!("{IDX_JWK_LATEST}{}", JwkKeyPairAlg::EdDSA.as_str())
+        );
+        let shape = CertsShape {
+            skip_okp: true,
+            skip_akp: false,
+            rfc_9864: true,
+        };
+        assert_eq!(
+            JWKS::certs_cache_key(ContentEncoding::Br, shape).into_string(),
+            format!("{IDX_JWKS_CERTS}-101-br")
+        );
+        let keys = JWKS::certs_cache_keys();
+        let unique = keys.iter().collect::<std::collections::HashSet<_>>();
+        assert_eq!(unique.len(), keys.len());
+        assert!(keys.contains(&format!("{IDX_JWKS_CERTS}-000-id")));
+    }
     use aws_lc_rs::rsa::KeySize;
     use rauthy_common::utils::base64_url_encode;
 

@@ -31,7 +31,7 @@ pub struct SessionData {
 /// For a failed cache write.
 pub async fn store_session(did: &Did, session: &Session) -> Result<(), ErrorResponse> {
     DB::cache()
-        .put(Cache::Atproto, did.to_string(), session, CACHE_TTL_SESSION)
+        .put(Cache::Atproto, did.as_ref(), session, CACHE_TTL_SESSION)
         .await?;
     Ok(())
 }
