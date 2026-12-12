@@ -7458,6 +7458,7 @@ checksum = "8d5208a9710a6ca1c2da0d64289a5dcca13deb05afdedf651f4e11bcd9fc53eb"
 [[package]]
 name = "vkv"
 version = "0.1.0"
+source = "git+ssh://git@github.com/alexwarg/vkv.git?tag=v0.1.0#335c83f600c7ea0fab7a4daccf1ae5fe76bcfa38"
 dependencies = [
  "bytes",
  "parking_lot",
@@ -7475,6 +7476,7 @@ dependencies = [
 [[package]]
 name = "vkv-core"
 version = "0.1.0"
+source = "git+ssh://git@github.com/alexwarg/vkv.git?tag=v0.1.0#335c83f600c7ea0fab7a4daccf1ae5fe76bcfa38"
 dependencies = [
  "bytes",
  "foldhash",
@@ -7485,6 +7487,7 @@ dependencies = [
 [[package]]
 name = "vkv-mm"
 version = "0.1.0"
+source = "git+ssh://git@github.com/alexwarg/vkv.git?tag=v0.1.0#335c83f600c7ea0fab7a4daccf1ae5fe76bcfa38"
 dependencies = [
  "bytes",
  "parking_lot",
@@ -7498,6 +7501,7 @@ dependencies = [
 [[package]]
 name = "vkv-net"
 version = "0.1.0"
+source = "git+ssh://git@github.com/alexwarg/vkv.git?tag=v0.1.0#335c83f600c7ea0fab7a4daccf1ae5fe76bcfa38"
 dependencies = [
  "base64 0.22.1",
  "bytes",
@@ -7511,6 +7515,7 @@ dependencies = [
 [[package]]
 name = "vkv-persist"
 version = "0.1.0"
+source = "git+ssh://git@github.com/alexwarg/vkv.git?tag=v0.1.0#335c83f600c7ea0fab7a4daccf1ae5fe76bcfa38"
 dependencies = [
  "bytes",
  "tracing",
@@ -7520,6 +7525,7 @@ dependencies = [
 [[package]]
 name = "vkv-raft"
 version = "0.1.0"
+source = "git+ssh://git@github.com/alexwarg/vkv.git?tag=v0.1.0#335c83f600c7ea0fab7a4daccf1ae5fe76bcfa38"
 dependencies = [
  "bytes",
  "futures-util",
@@ -7537,6 +7543,7 @@ dependencies = [
 [[package]]
 name = "vkv-typed"
 version = "0.1.0"
+source = "git+ssh://git@github.com/alexwarg/vkv.git?tag=v0.1.0#335c83f600c7ea0fab7a4daccf1ae5fe76bcfa38"
 dependencies = [
  "bytes",
  "smallvec",

@@ -118,8 +118,8 @@ rcgen = { version = "0.14.3", default-features = false, features = [
   "aws_lc_rs",
   "pem",
 ] }
-vkv = { path = "../vkv/crates/vkv", default-features = false }
-vkv-typed = { path = "../vkv/crates/vkv-typed", default-features = false, features = ["node"] }
+vkv = { git = "ssh://git@github.com/alexwarg/vkv.git", tag = "v0.1.0", default-features = false }
+vkv-typed = { git = "ssh://git@github.com/alexwarg/vkv.git", tag = "v0.1.0", default-features = false, features = ["node"] }
 refinery = { version = "0.10", features = ["tokio-postgres"] }
 regex = "1"
 reqwest = { version = "0.13.3", default-features = false, features = [
