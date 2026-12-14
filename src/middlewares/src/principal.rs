@@ -112,44 +112,53 @@ async fn get_session_from_cookie(req: &ServiceRequest) -> Result<Option<Session>
         return Ok(None);
     };
 
-    match Session::find(session_id).await {
-        Ok(mut session) => {
-            let remote_ip = if RauthyConfig::get().vars.access.session_validate_ip {
-                real_ip_from_req(req).ok()
-            } else {
-                None
-            };
-
-            if session.is_valid(
-                RauthyConfig::get().vars.lifetimes.session_timeout.as_secs() as i64,
-                remote_ip,
-                req.path(),
-            ) {
-                let now = Utc::now().timestamp();
-                // only update the last_seen, if it is older than 10 seconds
-                if session.last_seen < now - 10 {
-                    session.touch_last_seen().await?;
-                }
-
-                if req.method() == http::Method::GET
-                    // || req.method() == http::Method::HEAD
-                    || is_path_csrf_exception(req.path())
-                    || session.validate_csrf(req.request()).is_ok()
-                {
-                    Ok(Some(session))
-                } else {
-                    Ok(None)
-                }
-            } else {
-                trace!("Access to {} with invalid Session", req.path());
-                Ok(None)
-            }
-        }
+    // checked in place on the cached bytes: an expired, invalid or foreign session is never
+    // decoded into an owned `Session`
+    let cached = match Session::find_cached(session_id).await {
+        Ok(cached) => cached,
         Err(err) => {
             debug!(?err, "ERROR: Could not lookup the session from the cookie",);
-            Ok(None)
+            return Ok(None);
         }
+    };
+    let view = match cached.view() {
+        Ok(view) => view,
+        Err(err) => {
+            debug!(?err, "ERROR: Could not read the cached session",);
+            return Ok(None);
+        }
+    };
+
+    let remote_ip = if RauthyConfig::get().vars.access.session_validate_ip {
+        real_ip_from_req(req).ok()
+    } else {
+        None
+    };
+    if !view.is_valid(
+        RauthyConfig::get().vars.lifetimes.session_timeout.as_secs() as i64,
+        remote_ip,
+        req.path(),
+    ) {
+        trace!("Access to {} with invalid Session", req.path());
+        return Ok(None);
     }
+
+    // CSRF before the owned copy: a request without a valid token costs no decode and no write
+    if !(req.method() == http::Method::GET
+        // || req.method() == http::Method::HEAD
+        || is_path_csrf_exception(req.path())
+        || view.validate_csrf(req.request()).is_ok())
+    {
+        return Ok(None);
+    }
+
+    // only update the last_seen, if it is older than 10 seconds
+    let stale = view.last_seen < Utc::now().timestamp() - 10;
+    let mut session = view.to_session();
+    if stale {
+        session.touch_last_seen().await?;
+    }
+    Ok(Some(session))
 }
 
 // !!! CAUTION !!!
